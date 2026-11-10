@@ -596,7 +596,7 @@ def update_inventory():
         record = InventoryRecord(
             drug_id=drug.id,
             nurse_id=int(user_id),
-            old_stock=drug.stock,
+            old_stock=int(drug.stock or 0),
             new_stock=new_stock,
             operation_type=INVENTORY_OPERATION_ADJUSTMENT,
             remark=_inventory_remark(f"盘点调整: {remark}"),
@@ -694,7 +694,7 @@ def update_group_inventory():
         now = utcnow()
 
         if group.pack_drug:
-            pack_old = group.pack_drug.stock
+            pack_old = int(group.pack_drug.stock or 0)
             group.pack_drug.stock = stocks["pack_stock"]
             db.session.add(
                 InventoryRecord(
@@ -709,7 +709,7 @@ def update_group_inventory():
             )
 
         if group.retail_drug and stocks.get("retail_stock") is not None:
-            retail_old = group.retail_drug.stock
+            retail_old = int(group.retail_drug.stock or 0)
             group.retail_drug.stock = stocks["retail_stock"]
             db.session.add(
                 InventoryRecord(
@@ -1786,13 +1786,13 @@ def execute_visit(visit_id):
                 if needed_units <= 0:
                     return jsonify({"msg": "Invalid quantity"}), 400
                 pending = group_deduct.get(code, 0) + needed_units
-                if group.total_units < pending:
+                if int(group.total_units or 0) < pending:
                     return jsonify({"msg": f"Insufficient stock for {item.drug.base_name or item.drug.name}"}), 400
                 group_deduct[code] = pending
                 continue
             conv_rate = item.drug.conversion_rate or 1
             stock_needed = math.ceil(item.quantity / conv_rate) if item.is_scattered else item.quantity
-            if item.drug.stock < stock_needed:
+            if int(item.drug.stock or 0) < stock_needed:
                 return jsonify({"msg": f"Insufficient stock for {item.drug.name}"}), 400
 
     try:
@@ -1814,7 +1814,7 @@ def execute_visit(visit_id):
 
         for code, units in group_deduct.items():
             group = group_cache[code]
-            group.total_units -= int(units)
+            group.total_units = int(group.total_units or 0) - int(units)
             stocks = recompute_variant_stocks(group.total_units, group.pack_amount, group.retail_amount)
             if group.pack_drug is not None:
                 group.pack_drug.stock = stocks["pack_stock"]
@@ -1827,7 +1827,7 @@ def execute_visit(visit_id):
                     continue
                 conv_rate = item.drug.conversion_rate or 1
                 stock_deduct = math.ceil(item.quantity / conv_rate) if item.is_scattered else item.quantity
-                item.drug.stock -= stock_deduct
+                item.drug.stock = int(item.drug.stock or 0) - stock_deduct
 
         if visit.verified_by is None:
             visit.verified_by = user_id
@@ -2275,12 +2275,12 @@ def revoke_visit(visit_id):
             group_before[code] = (primary_drug, int(primary_drug.stock or 0))
 
         for drug, restore_units in ordinary_restore.values():
-            drug.stock += int(restore_units)
+            drug.stock = int(drug.stock or 0) + int(restore_units)
 
         # 还原库存组
         for code, units in group_restore.items():
             group = group_cache[code]
-            group.total_units += int(units)
+            group.total_units = int(group.total_units or 0) + int(units)
             stocks = recompute_variant_stocks(group.total_units, group.pack_amount, group.retail_amount)
             if group.pack_drug is not None:
                 group.pack_drug.stock = stocks["pack_stock"]

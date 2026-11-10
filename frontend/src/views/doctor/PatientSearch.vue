@@ -81,6 +81,7 @@
             <el-button @click="toggleHistory">
               {{ showHistory ? '收起历史' : '查看就诊历史' }}
             </el-button>
+            <el-button @click="openEditDialog">编辑信息</el-button>
             <el-button v-if="parkedVisit" type="warning" @click="continueParkedVisit">继续挂单接诊</el-button>
             <el-button type="primary" @click="handleStartVisit">开始接诊</el-button>
           </div>
@@ -286,11 +287,33 @@
         </span>
       </template>
     </el-dialog>
+
+    <!-- 编辑人员信息弹窗 -->
+    <el-dialog v-model="editDialogVisible" title="编辑人员信息" width="420px">
+      <el-form :model="editForm" :rules="editRules" ref="editFormRef" label-width="90px">
+        <el-form-item label="姓名">
+          <el-input :model-value="patient ? patient.name : ''" disabled></el-input>
+        </el-form-item>
+        <el-form-item label="联系电话" prop="phone">
+          <el-input v-model="editForm.phone" maxlength="11" placeholder="请输入手机号码"></el-input>
+        </el-form-item>
+        <el-form-item label="年龄" prop="age">
+          <el-input-number v-model="editForm.age" :min="1" :max="150" />
+        </el-form-item>
+        <el-form-item label="身份证号" prop="id_card">
+          <el-input v-model="editForm.id_card" maxlength="18" show-word-limit></el-input>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingEdit" @click="submitEdit">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, watch, onMounted, onActivated, h } from 'vue'
+import { ref, computed, watch, onMounted, onActivated, nextTick, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import request from '@/api/request'
@@ -312,6 +335,38 @@ const typeTagMap = { student: 'success', staff: 'primary', shop: '', temporary: 
 const phoneDialogVisible = ref(false)
 const tempPhone = ref('')
 const updatingPhone = ref(false)
+
+// 编辑人员信息
+const editDialogVisible = ref(false)
+const editFormRef = ref(null)
+const savingEdit = ref(false)
+const editForm = ref({ phone: '', age: null, id_card: '' })
+
+const editRules = computed(() => ({
+  phone: [
+    {
+      validator: (rule, value, callback) => {
+        const v = (value || '').trim()
+        const isTemporary = patient.value?.patient_type === 'temporary' || patient.value?.is_temporary
+        if (isTemporary && !v) return callback(new Error('请输入联系电话'))
+        if (v && !/^1\d{10}$/.test(v)) return callback(new Error('手机号码格式不正确'))
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ],
+  id_card: [
+    {
+      validator: (rule, value, callback) => {
+        const v = (value || '').trim()
+        if (!v) return callback()
+        if (!/^\d{17}[\dXx]$/.test(v)) return callback(new Error('身份证号格式不正确'))
+        callback()
+      },
+      trigger: 'blur'
+    }
+  ]
+}))
 
 // 就诊历史
 const showHistory = ref(false)
@@ -743,6 +798,40 @@ const submitPhone = async () => {
 const skipPhoneInput = () => {
   phoneDialogVisible.value = false
   confirmStartVisit()
+}
+
+const openEditDialog = () => {
+  if (!patient.value) return
+  editForm.value = {
+    phone: patient.value.phone || '',
+    age: patient.value.age || null,
+    id_card: patient.value.id_card || ''
+  }
+  editDialogVisible.value = true
+  nextTick(() => editFormRef.value?.clearValidate())
+}
+
+const submitEdit = async () => {
+  if (!editFormRef.value || !patient.value) return
+  await editFormRef.value.validate(async (valid) => {
+    if (!valid) return
+    savingEdit.value = true
+    try {
+      const payload = { phone: (editForm.value.phone || '').trim() }
+      if (editForm.value.age) payload.age = editForm.value.age
+      if ((editForm.value.id_card || '').trim()) payload.id_card = editForm.value.id_card.trim()
+      await request.put(`/doctor/patient/${patient.value.id}`, payload)
+      patient.value.phone = payload.phone || null
+      if (payload.age) patient.value.age = payload.age
+      if (payload.id_card) patient.value.id_card = payload.id_card
+      editDialogVisible.value = false
+      ElMessage.success('信息已更新')
+    } catch (error) {
+      ElMessage.error(error?.msg || '更新失败')
+    } finally {
+      savingEdit.value = false
+    }
+  })
 }
 
 const startVisit = () => {

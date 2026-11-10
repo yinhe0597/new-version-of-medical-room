@@ -4,10 +4,20 @@
       <template #extra>
         <div class="patient-info-tag">
           <el-tag type="success" effect="dark">{{ patient.name }} ({{ patient.student_id || '无学号' }})</el-tag>
+          <el-button size="small" style="margin-left:8px;" @click="openPhoneEdit">修改电话</el-button>
         </div>
       </template>
     </el-page-header>
     <el-page-header v-else content="单独购药 - 患者搜索" :icon="null"></el-page-header>
+
+    <!-- 修改联系电话 -->
+    <el-dialog v-model="phoneEditVisible" title="修改联系电话" width="400px">
+      <el-input v-model="phoneEditValue" placeholder="请输入手机号码" maxlength="11" clearable></el-input>
+      <template #footer>
+        <el-button @click="phoneEditVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingPhoneEdit" @click="savePhoneEdit">保存</el-button>
+      </template>
+    </el-dialog>
 
     <!-- Step 1: Patient Search -->
     <div v-if="!patient" class="search-section" style="margin-top: 20px;">
@@ -217,6 +227,11 @@ const phoneDialogVisible = ref(false)
 const tempPhone = ref('')
 const updatingPhone = ref(false)
 
+// 修改联系电话
+const phoneEditVisible = ref(false)
+const phoneEditValue = ref('')
+const savingPhoneEdit = ref(false)
+
 const createForm = ref({
   name: '',
   gender: '男',
@@ -361,6 +376,37 @@ const submitPhone = async () => {
 const skipPhoneInput = () => {
   phoneDialogVisible.value = false
   initPrescription()
+}
+
+const openPhoneEdit = () => {
+  if (!patient.value) return
+  phoneEditValue.value = patient.value.phone || ''
+  phoneEditVisible.value = true
+}
+
+const savePhoneEdit = async () => {
+  if (!patient.value) return
+  const v = (phoneEditValue.value || '').trim()
+  const isTemporary = patient.value?.patient_type === 'temporary' || patient.value?.is_temporary
+  if (isTemporary && !v) {
+    ElMessage.warning('请输入联系电话')
+    return
+  }
+  if (v && !/^1\d{10}$/.test(v)) {
+    ElMessage.warning('手机号码格式不正确，应为1开头的11位数字')
+    return
+  }
+  savingPhoneEdit.value = true
+  try {
+    await request.put(`/doctor/patient/${patient.value.id}`, { phone: v })
+    patient.value.phone = v || null
+    phoneEditVisible.value = false
+    ElMessage.success('电话已更新')
+  } catch (error) {
+    ElMessage.error(error?.msg || '更新失败')
+  } finally {
+    savingPhoneEdit.value = false
+  }
 }
 
 const reselectPatient = () => {

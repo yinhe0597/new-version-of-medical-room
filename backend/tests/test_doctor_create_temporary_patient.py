@@ -1,7 +1,7 @@
 import unittest
 
 from backend.app import create_app, db
-from backend.app.models import Patient, User
+from backend.app.models import OperationLog, Patient, User
 
 
 class TestConfig:
@@ -86,6 +86,69 @@ class DoctorCreateTemporaryPatientTestCase(unittest.TestCase):
         self.assertEqual(p.age, 22)
         self.assertEqual(p.phone, "13800138001")
         self.assertEqual(p.id_card, "11010519491231002X")
+
+
+    def test_temporary_patient_phone_can_be_corrected(self):
+        create = self.client.post(
+            "/api/doctor/patient",
+            json={
+                "name": "临时人员",
+                "gender": "男",
+                "is_temporary": True,
+                "age": 20,
+                "phone": "13800138000",
+            },
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(create.status_code, 201)
+        patient_id = create.get_json()["data"]["id"]
+
+        update = self.client.put(
+            f"/api/doctor/patient/{patient_id}",
+            json={"phone": "13900139000"},
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(update.status_code, 200)
+
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Patient, patient_id).phone, "13900139000")
+        log = OperationLog.query.filter_by(
+            action_type="update_patient",
+            target_id=patient_id,
+        ).first()
+        self.assertIsNotNone(log)
+
+    def test_temporary_patient_phone_cannot_be_cleared_or_invalid(self):
+        create = self.client.post(
+            "/api/doctor/patient",
+            json={
+                "name": "临时人员",
+                "gender": "女",
+                "is_temporary": True,
+                "age": 21,
+                "phone": "13800138002",
+            },
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(create.status_code, 201)
+        patient_id = create.get_json()["data"]["id"]
+
+        cleared = self.client.put(
+            f"/api/doctor/patient/{patient_id}",
+            json={"phone": ""},
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(cleared.status_code, 400)
+
+        invalid = self.client.put(
+            f"/api/doctor/patient/{patient_id}",
+            json={"phone": "12345"},
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Patient, patient_id).phone, "13800138002")
 
 
 if __name__ == "__main__":

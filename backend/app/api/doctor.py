@@ -405,7 +405,13 @@ def update_patient(id):
     data = request.get_json() or {}
     
     if 'phone' in data:
-        patient.phone = data['phone']
+        phone = (data.get('phone') or '').strip() or None
+        is_temporary = patient.patient_type == 'temporary' or bool(patient.is_temporary)
+        if is_temporary and not phone:
+            return jsonify({"msg": "临时人员必须填写手机号码", "field": "phone"}), 400
+        if phone and not re.fullmatch(r'1\d{10}', phone):
+            return jsonify({"msg": "手机号码格式不正确", "field": "phone"}), 400
+        patient.phone = phone
 
     if 'age' in data:
         try:
@@ -421,7 +427,14 @@ def update_patient(id):
         if id_card and not _is_valid_cn_id_card(id_card):
             return jsonify({"msg": "Invalid id_card", "field": "id_card"}), 400
         patient.id_card = id_card
-        
+
+    db.session.add(OperationLog(
+        user_id=int(get_jwt_identity()),
+        action_type='update_patient',
+        target_type='patient',
+        target_id=patient.id,
+        summary=f"编辑人员: {patient.name}",
+    ))
     db.session.commit()
     return jsonify({"msg": "Patient updated successfully"}), 200
 

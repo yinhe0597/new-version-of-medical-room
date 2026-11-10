@@ -160,6 +160,7 @@ Additional historical records are available in [`docs/`](docs/).
 
 | Version | Date | Summary |
 | --- | --- | --- |
+| main (unreleased) | 2026-11-10 | Inventory ledger hardening, editable temporary-patient profile |
 | [open0.0.21](docs/开发日志-open0.0.21.md) | 2026-07-15 | CI repair, dependency lock, unified versioning, rollout checklist |
 | [open0.0.20](docs/开发日志-open0.0.20.md) | 2026-06-24 | Inventory ledger, direct purchase, employee discount, revenue pagination |
 | [open0.0.19](docs/开发日志-open0.0.19.md) | 2026-06-23 | Legacy database compatibility |

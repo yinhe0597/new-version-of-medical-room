@@ -225,6 +225,66 @@ class AdminSafetyWorkflowsTestCase(unittest.TestCase):
         self.assertIsNotNone(db.session.get(Patient, patient.id))
         self.assertIsNone(OperationLog.query.filter_by(action_type="delete_patient").first())
 
+    def test_update_drug_stock_change_writes_inventory_record(self):
+        drug = Drug(
+            name="库存编辑药品",
+            type=1,
+            specification="1盒",
+            unit="盒",
+            price=10,
+            purchase_price=5,
+            stock=5,
+            status=1,
+        )
+        db.session.add(drug)
+        db.session.commit()
+
+        response = self.client.put(
+            f"/api/admin/drugs/{drug.id}",
+            headers=self.headers,
+            json={"stock": 8},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Drug, drug.id).stock, 8)
+        record = InventoryRecord.query.filter_by(
+            drug_id=drug.id,
+            remark="管理员编辑库存",
+        ).one()
+        self.assertEqual(record.old_stock, 5)
+        self.assertEqual(record.new_stock, 8)
+
+    def test_update_drug_stock_change_handles_legacy_null_fields(self):
+        drug = Drug(
+            name="老数据药品",
+            type=None,
+            specification="1盒",
+            unit="盒",
+            price=10,
+            purchase_price=5,
+            stock=None,
+            status=1,
+        )
+        db.session.add(drug)
+        db.session.commit()
+
+        response = self.client.put(
+            f"/api/admin/drugs/{drug.id}",
+            headers=self.headers,
+            json={"stock": 3},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        db.session.expire_all()
+        self.assertEqual(db.session.get(Drug, drug.id).stock, 3)
+        record = InventoryRecord.query.filter_by(
+            drug_id=drug.id,
+            remark="管理员编辑库存",
+        ).one()
+        self.assertEqual(record.old_stock, 0)
+        self.assertEqual(record.new_stock, 3)
+
     def test_drug_deletion_writes_audit_log(self):
         drug = Drug(
             name="待删除药品",

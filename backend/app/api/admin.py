@@ -1219,7 +1219,7 @@ def update_drug(id):
     except (TypeError, ValueError) as exc:
         return jsonify({"msg": "价格、库存或类型参数不合法", "field": str(exc)}), 400
 
-    old_stock = drug.stock
+    old_stock = int(drug.stock or 0)
     if 'name' in data: drug.name = data['name']
     if 'type' in data:
         drug.type = data['type']
@@ -1274,8 +1274,8 @@ def update_drug(id):
                 2,
             )
 
-    # 若库存发生变化，记录盘点记录
-    if 'stock' in data and drug.type in (1, 3) and int(data['stock']) != old_stock:
+    # 若库存发生变化，记录盘点记录（type 为空的老数据同样需要留痕）
+    if 'stock' in data and (drug.type in (1, 3) or drug.type is None) and int(data['stock']) != old_stock:
         ir = InventoryRecord(
             drug_id=drug.id,
             nurse_id=int(get_jwt_identity()),
@@ -1445,8 +1445,8 @@ def import_drugs():
                     Drug.variant_type.is_(None),
                 ).first()
                 if existing:
-                    old_stock_existing = existing.stock
-                    existing.stock += stock
+                    old_stock_existing = int(existing.stock or 0)
+                    existing.stock = old_stock_existing + stock
                     existing.purchase_price = purchase_price
                     existing.price = price
                     existing.has_scattered = has_scattered
