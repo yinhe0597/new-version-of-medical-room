@@ -1,109 +1,50 @@
 <div align="center">
 
-[中文](README.md) | [English](README.en.md)
+# 🏥 School Medical Room Management System
 
-# Medical Room Management System
+**An integrated platform for consultations, prescriptions, payments, inventory, and reporting**
 
-Clinic, prescription, payment, inventory, and reporting for school medical rooms
-
-[![Version](https://img.shields.io/badge/version-open0.0.21-red)](docs/开发日志-open0.0.21.md)
+[![Version](https://img.shields.io/badge/version-0.0.22-red)](VERSION)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://python.org)
 [![Vue](https://img.shields.io/badge/Vue-3-42b883)](https://vuejs.org)
 [![Database](https://img.shields.io/badge/Database-SQLite%20%7C%20MySQL-336791)](docs/部署与维护说明.md)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue)](LICENSE)
 
+[中文](README.md) · [English](README.en.md)
+
 </div>
 
-## Status
+## ✨ Overview
 
-`open0.0.21` is a production candidate. Local release gates pass, but the target production environment has not yet been accepted.
-
-| Gate | Result |
-| --- | --- |
-| Backend | 244 tests passed; one native Linux `/proc` test skipped on Windows |
-| Frontend | Vite production build passed with 1,693 modules |
-| Dependencies | No known Python or npm production vulnerabilities |
-| Local SQLite | Production preflight: 0 blocking, 1 non-blocking extension warning |
-| Historical data | 1,227 orphaned foreign-key references still require business approval |
-| Target MySQL | TLS, restore, PITR, failover, and rollback RTO acceptance remain open |
-
-See the [production rollout checklist](docs/生产上线执行清单-2026-07-15.md) for the authoritative Go/No-Go status.
-
-## open0.0.21 Highlights
-
-- Repaired Gitee gates for `main`, branches, and pull requests.
-- Made the GitHub Linux release discover the Alembic head and all migration resources dynamically.
-- Added an exact Python transitive dependency constraint set and removed a yanked dependency release.
-- Unified tags, Linux artifacts, Windows version resources, and runtime banners through `VERSION`.
-- Documented Python 3.11, Node.js 22.12, and glibc 2.35+ as the supported build/runtime floor for official Linux artifacts.
-
-Full details are in the [open0.0.21 development log](docs/开发日志-open0.0.21.md).
-
-## Capabilities
-
-| Role / Area | Main capabilities |
-| --- | --- |
-| Doctor | Patient search, quick/full consultation, ICD-10 assistance, prescriptions, templates, visit history |
-| Nurse | Prescription review and execution, payment, reversal, inventory, stocktake, outbound reports |
-| Admin | Users, patient records, drugs/services, revenue, inventory reports, settings, operation logs |
-| Finance | Revenue dashboard and reports, outbound reports, read-only drug pricing |
-| Platform | Role isolation, token invalidation, audit trail, inventory ledger, health checks, backup and migration gates |
+The system covers the daily workflow of a school medical room:
 
 ```text
-Patient -> Consultation -> Prescription -> Nurse review -> Payment and dispensing -> Inventory and revenue reports
+Patient registration → Doctor consultation → Nurse review → Payment/inventory → Reports
 ```
 
-## Stack
+## 👥 Roles and capabilities
 
-| Layer | Technology and support boundary |
+| Role | Main capabilities |
 | --- | --- |
-| Backend | Python 3.11+, Flask, SQLAlchemy, JWT, Waitress |
-| Frontend | Vue 3, Element Plus, Vite, Axios, Pinia |
-| Database | SQLite by default; MySQL Community Server 8.0.21+ |
-| Migration | Forward-only Alembic migrations bound to a verified backup |
-| Artifacts | Windows EXE, Linux tar.gz, AppImage |
+| 🩺 Doctor | Patient search, consultations, diagnosis assistance, prescriptions, templates, medical history |
+| 💉 Nurse | Prescription review and execution, payment/reversal, inventory, stocktake, outbound reports |
+| ⚙️ Admin | Users, patient records, drugs and services, revenue, settings, operation logs |
+| 💰 Finance | Revenue dashboards and reports, outbound reports, read-only drug pricing |
 
-## Quick Start
+The platform also provides role-based access, account deactivation and token invalidation, sensitive-operation auditing, inventory ledgers, health checks, backups, and migration gates.
 
-### Windows candidate
+## 🧰 Technology stack
 
-1. Copy `.env.production.example` to `.env` beside the executable and select the database.
-2. Run the preflight before startup:
+- **Backend**: Python 3.11+, Flask, SQLAlchemy, JWT, Waitress
+- **Frontend**: Vue 3, Element Plus, Vite, Axios, Pinia
+- **Database**: SQLite by default or MySQL 8.0.21+
+- **Migrations**: Alembic, with verified backups required before production upgrades
 
-```powershell
-& '.\医务室管理系统.exe' --check-database
-```
+## 🚀 Quick start
 
-3. Start only when there are no blocking findings, then open `http://127.0.0.1:5000`.
+### Run from source
 
-Keep the app bound to loopback and publish it through an HTTPS reverse proxy. The Windows candidate still requires trusted code signing before public distribution.
-
-### Linux artifacts
-
-Official artifacts are built on Ubuntu 22.04 and require Linux x86_64 with glibc 2.35+. The tar package also requires `flock`.
-
-```bash
-tar xzf medical-room-v0.0.21-linux-x86_64.tar.gz
-cd medical-room-v0.0.21-linux-x86_64
-./run.sh start
-./run.sh status
-./run.sh log
-```
-
-```bash
-chmod +x medical-room-v0.0.21-linux-x86_64.AppImage
-./medical-room-v0.0.21-linux-x86_64.AppImage
-```
-
-Build from source with Python 3.11+ and Node.js 22.12+:
-
-```bash
-bash build_linux.sh
-```
-
-### Source development
-
-From the repository root on Windows:
+Backend:
 
 ```powershell
 python -m venv backend\.venv
@@ -120,51 +61,50 @@ npm ci
 npm run dev
 ```
 
-Backend tests:
+The backend uses `http://127.0.0.1:5000` by default. The frontend development server usually runs at `http://localhost:5888`.
+
+### Test and build
 
 ```powershell
-& backend\.venv\Scripts\python.exe run_backend_tests.py
+# From the repository root
+python run_backend_tests.py
+
+# From frontend/
+npm run test
+npm run build
 ```
 
-## Bootstrap and Secrets
+### Production deployment
 
-The system creates `admin`, `doctor`, and `nurse` accounts when missing. Their first password comes from `BOOTSTRAP_PASSWORD`; otherwise a random temporary password is written to the startup log. Change it immediately. Finance accounts are created by an administrator.
+Read the following before production deployment:
 
-When `SECRET_KEY` and `JWT_SECRET_KEY` are absent, random stable values are stored in `data/.runtime-secrets.json`. Treat secrets, databases, logs, and backups as sensitive runtime data. Never commit or distribute them with public artifacts.
+- [Deployment and maintenance guide](docs/部署与维护说明.md)
+- [Production launch checklist](docs/生产上线执行清单-2026-07-15.md)
 
-## Production Boundaries
+Use an HTTPS reverse proxy, protected database migration entry points, backup/restore drills, and startup preflight checks. Never commit real `.env` files, secrets, databases, or backups.
 
-- Start from `.env.production.example`; never commit production credentials or private keys.
-- Give the runtime MySQL account only model-table DML privileges and keep migration credentials separate.
-- Remote MySQL requires verified TLS, the current Alembic head, read-only preflight, and the protected migration entry point.
-- Restore a real backup to an isolated database and complete upgrade, preflight, smoke, and reconciliation before every cutover.
-- Do not switch back to a frozen SQLite database after MySQL accepts writes; recover to a new database through verified backup or PITR.
+## 🔭 Roadmap
 
-See the [deployment and maintenance guide](docs/部署与维护说明.md).
+Future releases will gradually introduce a **Consultation Data Dashboard**. With privacy protection, automatic personal-data masking, and role-based access, planned capabilities include:
 
-## Documentation
+- 📊 Consultation statistics by college, class, dormitory, daily volume, and disease trends;
+- 🦠 Epidemic trend analysis, joint prevention, and special-outbreak management;
+- 📝 Student leave certificates with automatic counselor delivery;
+- 🚨 Real-time alerts and visual dashboards;
+- 📅 Appointment booking, live queue calling, and delayed medical-fee payment;
+- 📄 One-click export of medical records and referral forms;
+- 📱 QR-code identity recognition to reduce repeated data entry and waiting time.
 
-| Document | Purpose |
+Selected features will be released incrementally according to real-world needs. Contact **Vincent** at <Vincentluo0597@gmail.com> for a trial or custom development.
+
+## 📚 Documentation
+
+| Need | Document |
 | --- | --- |
-| [Project introduction](docs/项目介绍.md) | Goals, roles, and workflows |
-| [Development quick start](docs/二次开发快速入门.md) | Setup and common code entry points |
-| [Architecture](docs/架构说明.md) | State machines, inventory, and module interaction |
-| [API list](docs/接口清单.md) | APIs organized by role |
-| [open0.0.21 development log](docs/开发日志-open0.0.21.md) | Release-gate and dependency changes |
-| [Deployment guide](docs/部署与维护说明.md) | SQLite/MySQL deployment, migration, backup, rollback |
-| [Production rollout checklist](docs/生产上线执行清单-2026-07-15.md) | Target environment, data decisions, canary, Go/No-Go |
+| Product and user guide | [Project introduction](docs/项目介绍.md) · [User manual](docs/系统使用说明书.md) |
+| Development | [Developer quick start](docs/二次开发快速入门.md) · [Code structure](docs/代码结构说明.md) · [Architecture](docs/架构说明.md) |
+| APIs and deployment | [API list](docs/接口清单.md) · [Deployment guide](docs/部署与维护说明.md) |
 
-Additional historical records are available in [`docs/`](docs/).
+## 📄 License
 
-## Recent Versions
-
-| Version | Date | Summary |
-| --- | --- | --- |
-| main (unreleased) | 2026-11-10 | Inventory ledger hardening, editable temporary-patient profile |
-| [open0.0.21](docs/开发日志-open0.0.21.md) | 2026-07-15 | CI repair, dependency lock, unified versioning, rollout checklist |
-| [open0.0.20](docs/开发日志-open0.0.20.md) | 2026-06-24 | Inventory ledger, direct purchase, employee discount, revenue pagination |
-| [open0.0.19](docs/开发日志-open0.0.19.md) | 2026-06-23 | Legacy database compatibility |
-
-## License
-
-Licensed under [GNU Affero General Public License v3.0](LICENSE). Modified versions distributed or offered as a network service must provide the corresponding source code as required by AGPL-3.0.
+This project is licensed under the [GNU Affero General Public License v3.0](LICENSE). If you distribute modified versions or provide the software as a network service, provide the corresponding source code under AGPL-3.0.
