@@ -67,6 +67,17 @@ def _age_from_id_card(id_card: str):
 def _format_local_dt(dt, fmt="%Y-%m-%d %H:%M"):
     return format_local_datetime(dt, fmt)
 
+def _record_sensitive_visit_operation(action_type, target_type, target_id, summary, details=None):
+    db.session.add(OperationLog(
+        user_id=int(get_jwt_identity()),
+        action_type=action_type,
+        target_type=target_type,
+        target_id=target_id,
+        summary=summary,
+        details=json.dumps(details or {}, ensure_ascii=False),
+    ))
+    db.session.commit()
+
 def _is_valid_cn_id_card(id_card: str) -> bool:
     if not isinstance(id_card, str):
         return False
@@ -458,6 +469,13 @@ def get_patient_history(patient_id):
             "doctor_name": visit.doctor.real_name if visit.doctor else '-',
         })
 
+    _record_sensitive_visit_operation(
+        'visit_history_view',
+        'patient',
+        patient_id,
+        '查看患者就诊历史',
+        {'visit_count': len(data)},
+    )
     return jsonify({"data": data}), 200
 
 @bp.route('/doctor/drugs/search', methods=['GET'])
@@ -824,7 +842,7 @@ def get_visit_history():
     user_id = get_jwt_identity()
     page, per_page = parse_pagination()
 
-    query = Visit.query.filter_by(doctor_id=int(user_id)).order_by(Visit.timestamp.desc())
+    query = Visit.query.order_by(Visit.timestamp.desc())
 
     # Optional filters
     start_date = request.args.get('start_date')
@@ -857,6 +875,13 @@ def get_visit_history():
             )
         })
 
+    _record_sensitive_visit_operation(
+        'visit_history_view',
+        'visit',
+        0,
+        '查看就诊历史列表',
+        {'page': page, 'per_page': per_page, 'total': pagination.total, 'start_date': start_date},
+    )
     return jsonify({
         "data": data,
         "meta": {
@@ -870,7 +895,6 @@ def get_visit_history():
 @bp.route('/doctor/visits/<int:visit_id>', methods=['GET'])
 @role_required('doctor')
 def get_doctor_visit_detail(visit_id):
-    user_id = get_jwt_identity()
     # Preload patient, items, doctor, payment and audit info to avoid N+1 queries
     visit = Visit.query.options(
         db.joinedload(Visit.patient),
@@ -880,8 +904,6 @@ def get_doctor_visit_detail(visit_id):
         db.joinedload(Visit.revoker),
         db.joinedload(Visit.payment).joinedload(Payment.nurse),
     ).filter_by(id=visit_id).first_or_404()
-    if visit.doctor_id != int(user_id):
-        return jsonify({"msg": "Unauthorized to view this visit"}), 403
 
     items_query = visit.items
     if hasattr(items_query, "options"):
@@ -957,6 +979,13 @@ def get_doctor_visit_detail(visit_id):
             entry["reason"] = visit.revoke_reason
         status_timeline.append(entry)
 
+    _record_sensitive_visit_operation(
+        'visit_detail_view',
+        'visit',
+        visit.id,
+        '查看就诊记录详情',
+        {'owner_doctor_id': visit.doctor_id},
+    )
     return jsonify({
         "data": {
             "visit_id": visit.id,
@@ -1002,9 +1031,23 @@ def update_visit_medical_record(visit_id):
     visit = db.get_or_404(Visit, visit_id)
 
     if visit.doctor_id != int(user_id):
+        _record_sensitive_visit_operation(
+            'visit_edit_denied',
+            'visit',
+            visit.id,
+            '尝试修改他人就诊记录',
+            {'owner_doctor_id': visit.doctor_id},
+        )
         return jsonify({"msg": "Unauthorized to update this visit"}), 403
 
     if visit.status == 'rejected':
+        _record_sensitive_visit_operation(
+            'visit_edit_denied',
+            'visit',
+            visit.id,
+            '尝试修改已驳回就诊记录',
+            {'status': visit.status},
+        )
         return jsonify({"msg": "Visit status does not allow modification"}), 400
 
     data = request.get_json(silent=True) or {}
@@ -1029,6 +1072,12 @@ def update_visit_medical_record(visit_id):
             updated = True
 
     if not updated:
+        _record_sensitive_visit_operation(
+            'visit_edit_denied',
+            'visit',
+            visit.id,
+            '提交无有效字段的就诊记录修改',
+        )
         return jsonify({"msg": "No valid fields to update"}), 400
 
     # 记录操作日志
@@ -1053,6 +1102,15 @@ def update_visit_medical_record(visit_id):
             details=json.dumps({"changes": changes}, ensure_ascii=False)
         )
         db.session.add(log)
+    else:
+        db.session.add(OperationLog(
+            user_id=int(get_jwt_identity()),
+            action_type='visit_edit',
+            target_type='visit',
+            target_id=visit.id,
+            summary='提交就诊记录修改（字段未变化）',
+            details=json.dumps({"changes": {}}, ensure_ascii=False),
+        ))
 
     db.session.commit()
     return jsonify({"msg": "Medical record updated successfully"}), 200
@@ -1064,10 +1122,6 @@ def update_visit_medical_record(visit_id):
 def get_visit_revisions(visit_id):
     """获取就诊记录的修改历史"""
     visit = db.get_or_404(Visit, visit_id)
-    current_user = db.session.get(User, int(get_jwt_identity()))
-    if current_user.role == "doctor" and visit.doctor_id != current_user.id:
-        return jsonify({"msg": "Unauthorized to view this visit"}), 403
-
     logs = OperationLog.query.filter_by(
         target_type='visit',
         target_id=visit_id,
@@ -1084,6 +1138,13 @@ def get_visit_revisions(visit_id):
             "timestamp": _format_local_dt(log.timestamp, "%Y-%m-%d %H:%M:%S") or ""
         })
 
+    _record_sensitive_visit_operation(
+        'visit_revisions_view',
+        'visit',
+        visit.id,
+        '查看就诊记录修改历史',
+        {'revision_count': len(data)},
+    )
     return jsonify({"data": data}), 200
 
 _TEXT_TEMPLATE_CATEGORIES = {"present_illness", "physical_exam", "doctor_advice"}
