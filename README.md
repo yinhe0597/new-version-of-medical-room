@@ -4,7 +4,7 @@
 
 **面向学校医务室的诊疗、处方、收费、库存与统计一体化系统**
 
-[![Version](https://img.shields.io/badge/version-0.0.22-red)](VERSION)
+[![Version](https://img.shields.io/badge/version-open0.1.0-red)](VERSION)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://python.org)
 [![Vue](https://img.shields.io/badge/Vue-3-42b883)](https://vuejs.org)
 [![Database](https://img.shields.io/badge/Database-SQLite%20%7C%20MySQL-336791)](docs/部署与维护说明.md)
