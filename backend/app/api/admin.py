@@ -58,6 +58,10 @@ PATIENT_TYPES = {
 }
 
 _ID_CARD_RE = re.compile(r"^\d{17}[\dXx]$")
+_PHONE_RE = re.compile(r"^1\d{10}$")
+
+def _is_valid_phone(phone: str) -> bool:
+    return bool(_PHONE_RE.fullmatch(phone.strip()))
 
 def _is_valid_cn_id_card(id_card: str) -> bool:
     if not isinstance(id_card, str):
@@ -558,6 +562,9 @@ def import_patients():
                 if not name or not id_card:
                     error_count += 1
                     continue
+                if phone and not _is_valid_phone(phone):
+                    error_count += 1
+                    continue
                 if not _is_valid_cn_id_card(id_card):
                     error_count += 1
                     continue
@@ -595,6 +602,9 @@ def import_patients():
                 shop_name = sanitize((pick(row, 'shop_name', '商铺名称', '商铺') or '').strip()) or None
 
                 if not name or not id_card:
+                    error_count += 1
+                    continue
+                if phone and not _is_valid_phone(phone):
                     error_count += 1
                     continue
                 if not _is_valid_cn_id_card(id_card):
@@ -652,6 +662,9 @@ def import_patients():
                 if missing:
                     error_count += 1
                     continue
+                if phone_raw and not _is_valid_phone(phone_raw):
+                    error_count += 1
+                    continue
 
                 full_py, initials_py = _name_pinyin_parts(name)
 
@@ -660,6 +673,9 @@ def import_patients():
                     try:
                         age_val = int(age_raw)
                     except ValueError:
+                        error_count += 1
+                        continue
+                    if not 1 <= age_val <= 150:
                         error_count += 1
                         continue
 
@@ -1219,6 +1235,10 @@ def update_drug(id):
     except (TypeError, ValueError) as exc:
         return jsonify({"msg": "价格、库存或类型参数不合法", "field": str(exc)}), 400
 
+    if 'type' in data and data['type'] != drug.type:
+        if PrescriptionItem.query.filter_by(drug_id=drug.id).first() is not None:
+            return jsonify({"msg": "已有处方引用的药品不能修改类型"}), 400
+
     old_stock = int(drug.stock or 0)
     if 'name' in data: drug.name = data['name']
     if 'type' in data:
@@ -1550,6 +1570,10 @@ def import_drugs_xls():
         if len(df.index) > 10000 or len(df.columns) > 100:
             return jsonify({"msg": "Excel 最多允许 10000 行、100 列"}), 400
         df.columns = [str(col).strip() for col in df.columns]
+        required_columns = {'序号', '药  名', '规格', '单位', '散装价', '购进价', '盒装价'}
+        missing_columns = sorted(required_columns - set(df.columns))
+        if missing_columns:
+            return jsonify({"msg": "Excel 缺少必需列", "missing_columns": missing_columns}), 400
 
         success_count = 0
         error_count = 0
