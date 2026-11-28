@@ -614,6 +614,8 @@ def create_visit():
         drug = db.session.get(Drug, drug_id)
         if not drug:
             return jsonify({"msg": f"Drug/Item {drug_id} not found", "item_index": idx}), 404
+        if drug.status != 1:
+            return jsonify({"msg": f"Drug/Item {drug_id} is inactive", "item_index": idx}), 400
 
         try:
             quantity = int(item.get("quantity"))
@@ -876,6 +878,8 @@ def get_doctor_visit_detail(visit_id):
         db.joinedload(Visit.revoker),
         db.joinedload(Visit.payment).joinedload(Payment.nurse),
     ).filter_by(id=visit_id).first_or_404()
+    if visit.doctor_id != int(user_id):
+        return jsonify({"msg": "Unauthorized to view this visit"}), 403
 
     items_query = visit.items
     if hasattr(items_query, "options"):
@@ -1057,6 +1061,11 @@ def update_visit_medical_record(visit_id):
 @role_required(['doctor', 'admin'])
 def get_visit_revisions(visit_id):
     """获取就诊记录的修改历史"""
+    visit = db.get_or_404(Visit, visit_id)
+    current_user = db.session.get(User, int(get_jwt_identity()))
+    if current_user.role == "doctor" and visit.doctor_id != current_user.id:
+        return jsonify({"msg": "Unauthorized to view this visit"}), 403
+
     logs = OperationLog.query.filter_by(
         target_type='visit',
         target_id=visit_id,

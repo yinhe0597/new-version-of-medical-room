@@ -1770,6 +1770,8 @@ def execute_visit(visit_id):
     for item in items:
         if item.drug is None:
             return jsonify({"msg": "Prescription item has no drug"}), 400
+        if item.drug.status != 1:
+            return jsonify({"msg": "处方包含已停用药品，无法收费"}), 400
         if item.drug.type in (1, 3) or item.drug.type is None:
             if item.drug.stock_group_code:
                 code = item.drug.stock_group_code
