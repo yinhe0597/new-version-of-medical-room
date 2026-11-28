@@ -7,7 +7,7 @@
 export function parseDosageAmount(dosage) {
   const text = String(dosage || '')
   if (text.includes('半')) return 0.5
-  const dosageMatch = text.match(/(\d+)([片粒袋包支瓶贴喷丸次滴])/)
+  const dosageMatch = text.match(/(\d+(?:\.\d+)?)([片粒袋包支瓶贴喷丸次滴])/)
   if (!dosageMatch) return null
   const dosageAmount = parseFloat(dosageMatch[1])
   if (!dosageAmount) return null

@@ -587,6 +587,8 @@ def create_visit():
 
     if not patient_id:
         return jsonify({"msg": "Missing patient_id"}), 400
+    if db.session.get(Patient, patient_id) is None:
+        return jsonify({"msg": "Patient not found", "field": "patient_id"}), 404
 
     diagnosis = (data.get("diagnosis") or "").strip()
     if not diagnosis:

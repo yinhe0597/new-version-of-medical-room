@@ -10,6 +10,7 @@ describe('prescription utils (VisitForm)', () => {
   it('解析用量：半片=0.5、2片=2、无法解析返回 null', () => {
     expect(parseDosageAmount('半片')).toBe(0.5)
     expect(parseDosageAmount('2片')).toBe(2)
+    expect(parseDosageAmount('0.5片')).toBe(0.5)
     expect(parseDosageAmount('适量')).toBeNull()
   })
 
