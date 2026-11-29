@@ -40,6 +40,15 @@
 - **数据库**：SQLite（默认）或 MySQL 8.0.21+
 - **迁移**：Alembic（生产升级前必须完成备份和预检）
 
+## 📦 获取发布包
+
+`open0.1.0` Linux x86_64 安装包已发布到 [Gitee Release](https://gitee.com/luo-yinhe/new-version-of-medical-room/releases/tag/open0.1.0)，提供：
+
+- `tar.gz`：适合服务器部署和 `run.sh` 管理；
+- `AppImage`：适合桌面 Linux，若系统缺少 FUSE 2，可先解压后运行。
+
+macOS 原生 `.app/.dmg` 需要在 macOS 构建机上生成，不能把 Linux 制品直接当作 macOS 安装包使用。
+
 ## 🚀 快速开始
 
 ### 从源码运行
