@@ -23,7 +23,7 @@ depends_on = None
 def upgrade():
     add_missing_columns(
         "payment",
-        [sa.Column("status", sa.String(length=20), nullable=False, server_default="completed")],
+        [sa.Column("status", sa.String(length=20), nullable=True, server_default="completed")],
     )
 
 

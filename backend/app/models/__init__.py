@@ -237,7 +237,7 @@ class Payment(db.Model):
     amount = db.Column(db.Double)
     payment_date = db.Column(db.DateTime, default=utcnow)
     payment_method = db.Column(db.String(50))
-    status = db.Column(db.String(20), nullable=False, default="completed")
+    status = db.Column(db.String(20), nullable=True, default="completed")
     receipt_printed = db.Column(db.Boolean, default=False)
     is_employee_discount = db.Column(db.Boolean, default=False)  # 是否职工优惠
     original_amount = db.Column(db.Double, nullable=True)  # 原始应收金额（优惠前）
