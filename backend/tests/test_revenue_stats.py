@@ -95,6 +95,15 @@ class RevenueStatsTestCase(unittest.TestCase):
         db.session.commit()
         return visit, payment, items
 
+    def test_revenue_by_type_rejects_invalid_dates(self):
+        response = self.client.get(
+            "/api/finance/revenue/by-type",
+            headers=self.headers,
+            query_string={"start_time": "not-a-date"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["msg"], "Invalid start_time or end_time")
+
     def test_aggregated_weights_match_item_allocation(self):
         visit, payment, items = self._create_payment("张三")
 

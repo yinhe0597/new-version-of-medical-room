@@ -173,8 +173,11 @@ def finance_revenue_by_type():
     now_utc = local_naive_to_utc(now)
 
     if start_time_str or end_time_str:
-        start = parse_dt(start_time_str, is_end=False) if start_time_str else None
-        end = parse_dt(end_time_str, is_end=True) if end_time_str else None
+        try:
+            start = parse_dt(start_time_str, is_end=False) if start_time_str else None
+            end = parse_dt(end_time_str, is_end=True) if end_time_str else None
+        except ValueError:
+            return jsonify({"msg": "Invalid start_time or end_time"}), 400
         if start is None:
             start = local_naive_to_utc(datetime.combine((now - timedelta(days=30)).date(), datetime.min.time()))
         if end is None:
