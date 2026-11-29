@@ -169,7 +169,10 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         self.assertLessEqual(len(reversal.remark), 200)
         self.assertEqual(db.session.get(Visit, visit_id).revoke_reason, reason)
         self.assertEqual(db.session.get(Drug, self.drug.id).stock, 100)
-        self.assertIsNone(Payment.query.filter_by(visit_id=visit_id).first())
+        payment = Payment.query.filter_by(visit_id=visit_id).one()
+        self.assertEqual(payment.status, "revoked")
+        revoke_log = OperationLog.query.filter_by(action_type="nurse_revoke", target_id=visit_id).one()
+        self.assertEqual(json.loads(revoke_log.details)["payment_id"], payment.id)
 
     def test_legacy_revoked_visit_ledger_backfill_is_idempotent(self):
         visit_id, _ = self._create_visit_with_item(status="revoked", quantity=2)

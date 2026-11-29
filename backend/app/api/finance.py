@@ -49,12 +49,14 @@ def finance_dashboard_summary():
 
     # 今日营收
     today_revenue = db.session.query(func.coalesce(func.sum(Payment.amount), 0)).filter(
+        Payment.status == 'completed',
         Payment.payment_date >= today_start,
         Payment.payment_date < today_end
     ).scalar() or 0.0
 
     # 本月营收
     month_revenue = db.session.query(func.coalesce(func.sum(Payment.amount), 0)).filter(
+        Payment.status == 'completed',
         Payment.payment_date >= month_start,
         Payment.payment_date < month_end
     ).scalar() or 0.0
@@ -62,6 +64,7 @@ def finance_dashboard_summary():
     # 本月成本
     month_cost = db.session.query(func.coalesce(func.sum(PrescriptionItem.purchase_cost), 0)).filter(
         PrescriptionItem.visit_id.in_(db.select(Payment.visit_id).where(
+            Payment.status == 'completed',
             Payment.payment_date >= month_start,
             Payment.payment_date < month_end
         ))
@@ -71,12 +74,14 @@ def finance_dashboard_summary():
 
     # 上月营收
     prev_month_revenue = db.session.query(func.coalesce(func.sum(Payment.amount), 0)).filter(
+        Payment.status == 'completed',
         Payment.payment_date >= prev_month_start,
         Payment.payment_date < prev_month_end
     ).scalar() or 0.0
 
     # 本月就诊人次
     month_visit_count = db.session.query(func.count(func.distinct(Payment.visit_id))).filter(
+        Payment.status == 'completed',
         Payment.payment_date >= month_start,
         Payment.payment_date < month_end
     ).scalar() or 0
@@ -116,6 +121,7 @@ def finance_profit_trend():
     end_utc = local_naive_to_utc(now)
 
     payments = Payment.query.filter(
+        Payment.status == 'completed',
         Payment.payment_date >= start_utc,
         Payment.payment_date <= end_utc,
     ).all()
@@ -178,6 +184,7 @@ def finance_revenue_by_type():
         end = now_utc
 
     payments = Payment.query.filter(
+        Payment.status == 'completed',
         Payment.payment_date >= start,
         Payment.payment_date < end
     ).all()

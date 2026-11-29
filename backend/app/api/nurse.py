@@ -2343,9 +2343,9 @@ def revoke_visit(visit_id):
                 timestamp=revoke_time,
             ))
 
-        # 2. 删除 Payment 记录
+        # 2. 保留 Payment 记录并标记为已撤销
         if payment:
-            db.session.delete(payment)
+            payment.status = 'revoked'
 
         # 3. 标记 Visit 状态为已撤销（保留审核痕迹）
         visit.status = VISIT_STATUS_REVOKED
@@ -2361,7 +2361,12 @@ def revoke_visit(visit_id):
             target_type='visit',
             target_id=visit.id,
             summary=f"撤销交易: {visit.patient.name if visit.patient else '未知'}",
-            details=json.dumps({"reason": reason}, ensure_ascii=False)
+            details=json.dumps({
+                "reason": reason,
+                "payment_id": payment.id if payment else None,
+                "payment_amount": payment.amount if payment else None,
+                "payment_method": payment.payment_method if payment else None,
+            }, ensure_ascii=False)
         )
         db.session.add(log)
 

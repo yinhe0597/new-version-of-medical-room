@@ -17,7 +17,7 @@ from backend.app import (
 
 
 MIGRATIONS_DIR = str(Path(__file__).resolve().parents[1] / "migrations")
-CURRENT_HEAD = "a3f2e1c0d4b5"
+CURRENT_HEAD = "f1a2b3c4d5e6"
 HISTORICAL_SPLIT_REVISION = "bbf28ffdb4c0"
 PRE_BASELINE_HEAD = "e7f8a9b0c1d2"
 

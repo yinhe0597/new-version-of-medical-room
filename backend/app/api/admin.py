@@ -2034,6 +2034,7 @@ def get_revenue_stats():
                 end = local_naive_to_utc(datetime(target_year + 1, 1, 1))
 
         query = Payment.query.join(Visit).filter(
+            Payment.status == 'completed',
             Payment.payment_date >= start,
             Payment.payment_date < end
         ).order_by(Payment.payment_date.desc(), Payment.id.desc())
@@ -2214,7 +2215,11 @@ def export_revenue_stats():
             return "'" + s
         return s
 
-    query = Payment.query.join(Visit).filter(Payment.payment_date >= start, Payment.payment_date < end)
+    query = Payment.query.join(Visit).filter(
+        Payment.status == 'completed',
+        Payment.payment_date >= start,
+        Payment.payment_date < end,
+    )
     if doctor_id:
         query = query.filter(Visit.doctor_id == doctor_id)
     if nurse_id:
