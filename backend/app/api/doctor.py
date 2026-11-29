@@ -625,6 +625,7 @@ def create_visit():
     # Verify stock availability
     total_amount = consultation_fee
     drug_items = []
+    group_required_units = {}
 
     for idx, item in enumerate(items):
         drug_id = item.get("drug_id") if isinstance(item, dict) else None
@@ -670,7 +671,8 @@ def create_visit():
             if unit_amount <= 0:
                 return jsonify({"msg": "Invalid unit_amount", "item_index": idx}), 400
             needed_units = quantity * unit_amount
-            if group.total_units < needed_units:
+            group_required_units[group.group_code] = group_required_units.get(group.group_code, 0) + needed_units
+            if group.total_units < group_required_units[group.group_code]:
                 pack_avail = group.total_units // int(group.pack_amount or 1)
                 retail_avail = group.total_units // int(group.retail_amount or 1) if group.retail_amount else None
                 extra = f", pack_available={pack_avail}"

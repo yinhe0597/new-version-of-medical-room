@@ -919,6 +919,18 @@ def admin_update_patient(id):
         patient.name_pinyin = full_py
         patient.name_initials = initials_py
 
+    if 'id_card' in data:
+        new_id_card = (data['id_card'] or '').strip() or None
+        if new_id_card and not _is_valid_cn_id_card(new_id_card):
+            return jsonify({"msg": "身份证号格式不正确"}), 400
+        if new_id_card and new_id_card != patient.id_card:
+            existing = Patient.query.filter(
+                Patient.id != patient.id,
+                Patient.id_card == new_id_card,
+            ).first()
+            if existing:
+                return jsonify({"msg": "身份证号已存在"}), 400
+
     for field in ['gender', 'class_name', 'phone', 'grade', 'college', 'major', 'id_card', 'counselor_name', 'department', 'shop_name']:
         if field in data:
             setattr(patient, field, (data[field] or '').strip() or None)

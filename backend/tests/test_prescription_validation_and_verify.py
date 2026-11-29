@@ -1,7 +1,7 @@
 import unittest
 
 from backend.app import create_app, db
-from backend.app.models import Drug, Patient, User, Visit
+from backend.app.models import Drug, DrugStockGroup, Patient, User, Visit
 
 
 class TestConfig:
@@ -76,6 +76,64 @@ class PrescriptionValidationAndVerifyTestCase(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
         data = resp.get_json()
         self.assertEqual(data.get("field"), "diagnosis")
+
+    def test_create_visit_accumulates_stock_group_usage(self):
+        group_code = "group-stock-test"
+        pack_drug = Drug(
+            name="药品A整装",
+            type=1,
+            specification="10片/盒",
+            unit="盒",
+            price=10.0,
+            purchase_price=8.0,
+            stock=0,
+            status=1,
+            stock_group_code=group_code,
+            unit_amount=10,
+            base_name="药品A",
+            variant_type="pack",
+        )
+        retail_drug = Drug(
+            name="药品A散装",
+            type=1,
+            specification="1片",
+            unit="片",
+            price=1.0,
+            purchase_price=0.8,
+            stock=0,
+            status=1,
+            stock_group_code=group_code,
+            unit_amount=1,
+            base_name="药品A",
+            variant_type="retail",
+        )
+        db.session.add_all([pack_drug, retail_drug])
+        db.session.flush()
+        db.session.add(DrugStockGroup(
+            group_code=group_code,
+            batch_no="B1",
+            base_name="药品A",
+            unit_name="片",
+            total_units=10,
+            pack_amount=10,
+            retail_amount=1,
+            pack_drug_id=pack_drug.id,
+            retail_drug_id=retail_drug.id,
+            created_by=self.doctor.id,
+        ))
+        db.session.commit()
+
+        payload = {
+            "patient_id": self.patient.id,
+            "diagnosis": "感冒",
+            "items": [
+                {"drug_id": retail_drug.id, "quantity": 6, "usage": "口服", "dosage": "1片", "days": 1},
+                {"drug_id": retail_drug.id, "quantity": 6, "usage": "口服", "dosage": "1片", "days": 1},
+            ],
+        }
+        response = self.client.post("/api/doctor/visits", json=payload, headers=self.doctor_headers)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Insufficient stock", response.get_json()["msg"])
 
     def test_create_visit_requires_items(self):
         payload = {

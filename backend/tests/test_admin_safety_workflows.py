@@ -82,6 +82,28 @@ class AdminSafetyWorkflowsTestCase(unittest.TestCase):
         self.assertEqual(len(drugs), 1)
         self.assertEqual(drugs[0].stock, 10)
 
+    def test_patient_id_card_update_validates_format_and_duplicates(self):
+        first = Patient(name="患者一", id_card="11010519491231002X")
+        second = Patient(name="患者二")
+        db.session.add_all([first, second])
+        db.session.commit()
+
+        duplicate = self.client.put(
+            f"/api/admin/patients/{second.id}",
+            headers=self.headers,
+            json={"id_card": first.id_card},
+        )
+        self.assertEqual(duplicate.status_code, 400)
+        self.assertIsNone(db.session.get(Patient, second.id).id_card)
+
+        invalid = self.client.put(
+            f"/api/admin/patients/{second.id}",
+            headers=self.headers,
+            json={"id_card": "123"},
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertIsNone(db.session.get(Patient, second.id).id_card)
+
     def test_smart_inventory_requires_confirmation_and_preserves_batches(self):
         duplicate_a = Drug(
             name="药品A", type=1, specification="10片/盒", unit="盒",
