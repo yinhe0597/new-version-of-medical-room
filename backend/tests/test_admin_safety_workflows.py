@@ -1,7 +1,10 @@
+import io
 import json
 import os
 import tempfile
 import unittest
+
+import pandas as pd
 from datetime import timedelta
 
 from backend.app import create_app, db
@@ -44,6 +47,40 @@ class AdminSafetyWorkflowsTestCase(unittest.TestCase):
         db.engine.dispose()
         self.ctx.pop()
         self.temp_dir.cleanup()
+
+    def test_excel_import_merges_existing_batch(self):
+        workbook = io.BytesIO()
+        pd.DataFrame([{
+            "序号": 1,
+            "药  名": "导入药品",
+            "规格": "10片/盒",
+            "单位": "盒",
+            "散装价": None,
+            "购进价": 4.0,
+            "盒装价": 8.0,
+            "库存": 5,
+            "批号": "XLS-B1",
+        }]).to_excel(workbook, index=False)
+        workbook_bytes = workbook.getvalue()
+
+        response = self.client.post(
+            "/api/admin/drugs/import_xls",
+            headers=self.headers,
+            data={"file": (io.BytesIO(workbook_bytes), "drugs.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post(
+            "/api/admin/drugs/import_xls",
+            headers=self.headers,
+            data={"file": (io.BytesIO(workbook_bytes), "drugs.xlsx")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        drugs = Drug.query.filter_by(name="导入药品", specification="10片/盒", batch_no="XLS-B1").all()
+        self.assertEqual(len(drugs), 1)
+        self.assertEqual(drugs[0].stock, 10)
 
     def test_smart_inventory_requires_confirmation_and_preserves_batches(self):
         duplicate_a = Drug(

@@ -1630,32 +1630,61 @@ def import_drugs_xls():
                     val = group.iloc[0].get('入库时间')
                     inbound_at = parse_local_datetime(val) if pd.notnull(val) else None
 
-                new_drug = Drug(
-                    name=base_name,
-                    specification=spec,
-                    unit=unit,
-                    price=price,
-                    purchase_price=purchase_price,
-                    has_scattered=has_scattered,
-                    scattered_price=scattered_price,
-                    conversion_rate=conversion_rate,
-                    stock=stock,
-                    status=1,
-                    batch_no=batch_no,
-                    inbound_at=inbound_at
-                )
-                db.session.add(new_drug)
-                db.session.flush()
-                # 记录初始入库盘点记录
-                if stock > 0:
-                    db.session.add(InventoryRecord(
-                        drug_id=new_drug.id,
-                        nurse_id=int(get_jwt_identity()),
-                        old_stock=0,
-                        new_stock=stock,
-                        operation_type=INVENTORY_OPERATION_INBOUND,
-                        remark='Excel批量初始入库',
-                    ))
+                existing = Drug.query.filter(
+                    Drug.type == 1,
+                    Drug.name == base_name,
+                    Drug.specification == spec,
+                    Drug.batch_no == batch_no,
+                    Drug.inbound_at == inbound_at,
+                    Drug.stock_group_code.is_(None),
+                    Drug.variant_type.is_(None),
+                ).first()
+                if existing:
+                    old_stock_existing = int(existing.stock or 0)
+                    existing.stock = old_stock_existing + stock
+                    existing.unit = unit
+                    existing.price = price
+                    existing.purchase_price = purchase_price
+                    existing.has_scattered = has_scattered
+                    existing.scattered_price = scattered_price
+                    existing.conversion_rate = conversion_rate
+                    existing.status = 1
+                    if stock > 0:
+                        db.session.add(InventoryRecord(
+                            drug_id=existing.id,
+                            nurse_id=int(get_jwt_identity()),
+                            old_stock=old_stock_existing,
+                            new_stock=existing.stock,
+                            operation_type=INVENTORY_OPERATION_INBOUND,
+                            remark='Excel批量入库',
+                        ))
+                else:
+                    new_drug = Drug(
+                        name=base_name,
+                        specification=spec,
+                        unit=unit,
+                        price=price,
+                        purchase_price=purchase_price,
+                        has_scattered=has_scattered,
+                        scattered_price=scattered_price,
+                        conversion_rate=conversion_rate,
+                        stock=stock,
+                        status=1,
+                        batch_no=batch_no,
+                        inbound_at=inbound_at
+                    )
+                    db.session.add(new_drug)
+                    db.session.flush()
+                    # 记录初始入库盘点记录
+                    if stock > 0:
+                        db.session.add(InventoryRecord(
+                            drug_id=new_drug.id,
+                            nurse_id=int(get_jwt_identity()),
+                            old_stock=0,
+                            new_stock=stock,
+                            operation_type=INVENTORY_OPERATION_INBOUND,
+                            remark='Excel批量初始入库',
+                        ))
                 db.session.flush()
                 savepoint.commit()
                 success_count += 1

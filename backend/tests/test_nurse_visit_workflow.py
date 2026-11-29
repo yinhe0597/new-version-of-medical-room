@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import timedelta
 
@@ -252,6 +253,49 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         payment = Payment.query.filter_by(visit_id=visit_id).first()
         self.assertIsNotNone(payment)
         self.assertAlmostEqual(payment.amount, 29.0, places=6)
+
+    def test_service_item_quantity_changes_are_audited(self):
+        service = Drug(
+            name="诊察费项目",
+            type=2,
+            specification="次",
+            unit="次",
+            price=8.0,
+            stock=0,
+            status=1,
+        )
+        db.session.add(service)
+        db.session.flush()
+        visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED, quantity=1, unit_price=8.0)
+        item = PrescriptionItem.query.filter_by(visit_id=visit_id).one()
+        item.drug_id = service.id
+        db.session.commit()
+        token = self._login("nurse1", "123456")
+        headers = self._auth_headers(token)
+
+        response = self.client.put(
+            f"/api/nurse/visits/{visit_id}/service-items/{item.id}",
+            headers=headers,
+            json={"quantity": 3},
+        )
+        self.assertEqual(response.status_code, 200)
+        update_log = OperationLog.query.filter_by(
+            action_type="nurse_update_service_item",
+            target_id=item.id,
+        ).one()
+        self.assertEqual(json.loads(update_log.details)["old_quantity"], 1)
+        self.assertEqual(json.loads(update_log.details)["new_quantity"], 3)
+
+        response = self.client.delete(
+            f"/api/nurse/visits/{visit_id}/service-items/{item.id}",
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        delete_log = OperationLog.query.filter_by(
+            action_type="nurse_delete_service_item",
+            target_id=item.id,
+        ).one()
+        self.assertEqual(json.loads(delete_log.details)["quantity"], 3)
 
     def test_cannot_modify_after_completed(self):
         visit_id, item_id = self._create_visit_with_item(status=VISIT_STATUS_PENDING)

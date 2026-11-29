@@ -1608,6 +1608,8 @@ def update_service_item(visit_id, item_id):
 
     user_id = get_jwt_identity()
     now = utcnow()
+    old_quantity = item.quantity
+    old_amount = item.amount
 
     item.quantity = quantity
     item.amount = float(item.price_at_visit or 0) * quantity
@@ -1617,6 +1619,21 @@ def update_service_item(visit_id, item_id):
     item.modify_reason = "护士修改诊疗项目数量"
 
     visit.total_amount = _recompute_visit_total(visit)
+    db.session.add(OperationLog(
+        user_id=int(user_id),
+        action_type='nurse_update_service_item',
+        target_type='prescription_item',
+        target_id=item.id,
+        summary=f"护士修改项目数量: {item.drug.name} {old_quantity}→{quantity}",
+        details=json.dumps({
+            "visit_id": visit.id,
+            "drug_name": item.drug.name,
+            "old_quantity": old_quantity,
+            "new_quantity": quantity,
+            "old_amount": old_amount,
+            "new_amount": item.amount,
+        }, ensure_ascii=False),
+    ))
     db.session.commit()
 
     return jsonify({
@@ -1649,8 +1666,22 @@ def delete_service_item(visit_id, item_id):
     if item.drug.type not in (2, 3):
         return jsonify({"msg": "Only service/consumable items (type=2/3) can be deleted by nurse"}), 400
 
+    user_id = get_jwt_identity()
     db.session.delete(item)
     visit.total_amount = _recompute_visit_total(visit)
+    db.session.add(OperationLog(
+        user_id=int(user_id),
+        action_type='nurse_delete_service_item',
+        target_type='prescription_item',
+        target_id=item.id,
+        summary=f"护士删除项目: {item.drug.name} x{item.quantity}",
+        details=json.dumps({
+            "visit_id": visit.id,
+            "drug_name": item.drug.name,
+            "quantity": item.quantity,
+            "amount": item.amount,
+        }, ensure_ascii=False),
+    ))
     db.session.commit()
 
     return jsonify({
