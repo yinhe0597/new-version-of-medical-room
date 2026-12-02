@@ -104,6 +104,28 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         db.session.commit()
         return visit.id, item.id
 
+    def test_duplicate_ordinary_items_cannot_overdraw_stock(self):
+        token = self._login("nurse1", "123456")
+        for action, status in (("verify", VISIT_STATUS_PENDING), ("execute", VISIT_STATUS_NURSE_VERIFIED)):
+            with self.subTest(action=action):
+                self.drug.stock = 3
+                visit_id, _ = self._create_visit_with_item(status=status, quantity=2)
+                db.session.add(PrescriptionItem(
+                    visit_id=visit_id, drug_id=self.drug.id, quantity=2,
+                    price_at_visit=10, amount=20, new_amount=20, is_scattered=False,
+                ))
+                db.session.commit()
+                response = self.client.post(
+                    f"/api/nurse/visits/{visit_id}/{action}",
+                    headers=self._auth_headers(token), json={"payment_method": "cash"},
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("Insufficient stock", response.get_json()["msg"])
+                self.assertEqual(db.session.get(Visit, visit_id).status, status)
+                self.assertEqual(db.session.get(Drug, self.drug.id).stock, 3)
+                self.assertIsNone(Payment.query.filter_by(visit_id=visit_id).first())
+                self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit_id).count(), 0)
+
     def test_cannot_execute_before_verify(self):
         visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_PENDING)
         token = self._login("nurse1", "123456")

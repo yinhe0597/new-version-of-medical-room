@@ -1291,6 +1291,7 @@ def verify_visit(visit_id):
 
     group_cache = {}
     group_deduct = {}
+    ordinary_deduct = {}
     for item in items:
         if item.drug is None:
             return jsonify({"msg": "Prescription item has no drug"}), 400
@@ -1329,8 +1330,10 @@ def verify_visit(visit_id):
 
         conv_rate = item.drug.conversion_rate or 1
         stock_needed = math.ceil(qty / conv_rate) if item.is_scattered else qty
-        if int(item.drug.stock or 0) < int(stock_needed):
+        pending = ordinary_deduct.get(item.drug.id, 0) + stock_needed
+        if int(item.drug.stock or 0) < pending:
             return jsonify({"msg": f"Insufficient stock for {item.drug.name}"}), 400
+        ordinary_deduct[item.drug.id] = pending
 
     if visit.status != VISIT_STATUS_NURSE_VERIFIED:
         user_id = get_jwt_identity()
@@ -1797,6 +1800,7 @@ def execute_visit(visit_id):
 
     group_cache = {}
     group_deduct = {}
+    ordinary_deduct = {}
 
     for item in items:
         if item.drug is None:
@@ -1825,8 +1829,10 @@ def execute_visit(visit_id):
                 continue
             conv_rate = item.drug.conversion_rate or 1
             stock_needed = math.ceil(item.quantity / conv_rate) if item.is_scattered else item.quantity
-            if int(item.drug.stock or 0) < stock_needed:
+            pending = ordinary_deduct.get(item.drug.id, 0) + stock_needed
+            if int(item.drug.stock or 0) < pending:
                 return jsonify({"msg": f"Insufficient stock for {item.drug.name}"}), 400
+            ordinary_deduct[item.drug.id] = pending
 
     try:
         movement_time = utcnow()

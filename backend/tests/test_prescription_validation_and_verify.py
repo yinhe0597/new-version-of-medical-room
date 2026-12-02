@@ -135,6 +135,24 @@ class PrescriptionValidationAndVerifyTestCase(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Insufficient stock", response.get_json()["msg"])
 
+    def test_create_visit_accumulates_ordinary_stock_usage(self):
+        response = self.client.post(
+            "/api/doctor/visits",
+            headers=self.doctor_headers,
+            json={
+                "patient_id": self.patient.id,
+                "diagnosis": "感冒",
+                "items": [
+                    {"drug_id": self.drug.id, "quantity": 6, "usage": "口服"},
+                    {"drug_id": self.drug.id, "quantity": 6, "usage": "口服"},
+                ],
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Insufficient stock", response.get_json()["msg"])
+        self.assertEqual(Visit.query.count(), 0)
+        self.assertEqual(self.drug.stock, 10)
+
     def test_create_visit_requires_items(self):
         payload = {
             "patient_id": self.patient.id,

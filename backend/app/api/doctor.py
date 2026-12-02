@@ -626,6 +626,7 @@ def create_visit():
     total_amount = consultation_fee
     drug_items = []
     group_required_units = {}
+    ordinary_required_stock = {}
 
     for idx, item in enumerate(items):
         drug_id = item.get("drug_id") if isinstance(item, dict) else None
@@ -726,8 +727,11 @@ def create_visit():
             purchase_cost = round((drug.purchase_price or 0.0) * quantity, 2)
             stock_needed = quantity
 
-        if (drug.type in (1, 3) or drug.type is None) and drug.stock < math.ceil(stock_needed):
-            return jsonify({"msg": f"Insufficient stock for {drug.name}"}), 400
+        if drug.type in (1, 3) or drug.type is None:
+            pending = ordinary_required_stock.get(drug.id, 0) + math.ceil(stock_needed)
+            if int(drug.stock or 0) < pending:
+                return jsonify({"msg": f"Insufficient stock for {drug.name}"}), 400
+            ordinary_required_stock[drug.id] = pending
 
         item_amount = round(quantity * unit_price, 2)
         total_amount += item_amount

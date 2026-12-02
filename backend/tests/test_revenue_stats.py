@@ -95,6 +95,38 @@ class RevenueStatsTestCase(unittest.TestCase):
         db.session.commit()
         return visit, payment, items
 
+    def test_legacy_null_status_is_counted_and_revoked_is_excluded(self):
+        _, legacy, _ = self._create_payment("历史支付")
+        _, revoked, _ = self._create_payment("撤销支付")
+        db.session.execute(db.update(Payment).where(Payment.id == legacy.id).values(status=None))
+        revoked.status = "revoked"
+        db.session.commit()
+
+        checks = [
+            ("/api/finance/dashboard/summary", "month_revenue"),
+            ("/api/finance/profit-trend?days=1", "revenue"),
+            ("/api/finance/revenue/by-type", "total"),
+            ("/api/admin/statistics/revenue", "total_revenue"),
+        ]
+        for url, key in checks:
+            with self.subTest(url=url):
+                response = self.client.get(url, headers=self.headers)
+                self.assertEqual(response.status_code, 200)
+                data = response.get_json()["data"]
+                if isinstance(data, list):
+                    data = data[0]
+                self.assertEqual(data[key], 10)
+                if "month_cost" in data:
+                    self.assertEqual(data["month_cost"], 6)
+                    self.assertEqual(data["month_visit_count"], 1)
+
+        response = self.client.get("/api/admin/statistics/revenue/export", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(io.BytesIO(response.data))
+        summary = {row[0]: row[1] for row in workbook["summary"].iter_rows(values_only=True) if row and row[0]}
+        self.assertEqual(summary["总收入"], 10)
+        self.assertEqual(summary["总成本"], 6)
+
     def test_revenue_by_type_rejects_invalid_dates(self):
         response = self.client.get(
             "/api/finance/revenue/by-type",
