@@ -153,6 +153,19 @@ class PrescriptionValidationAndVerifyTestCase(unittest.TestCase):
         self.assertEqual(Visit.query.count(), 0)
         self.assertEqual(self.drug.stock, 10)
 
+    def test_create_visit_rejects_fractional_and_boolean_quantities(self):
+        for quantity in (1.5, True, False):
+            with self.subTest(quantity=quantity):
+                response = self.client.post(
+                    "/api/doctor/visits", headers=self.doctor_headers,
+                    json={"patient_id": self.patient.id, "diagnosis": "感冒", "items": [
+                        {"drug_id": self.drug.id, "quantity": quantity, "usage": "口服"},
+                    ]},
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["field"], "quantity")
+                self.assertEqual(Visit.query.count(), 0)
+
     def test_create_visit_requires_items(self):
         payload = {
             "patient_id": self.patient.id,

@@ -93,6 +93,9 @@ def parse_local_datetime(value, is_end=False):
                 raise ValueError("Invalid date format") from exc
             resolution = timedelta(microseconds=1)
 
-    if is_end:
-        parsed += resolution
-    return local_naive_to_utc(parsed)
+    try:
+        if is_end:
+            parsed += resolution
+        return local_naive_to_utc(parsed)
+    except OverflowError as exc:
+        raise ValueError("Invalid date format") from exc

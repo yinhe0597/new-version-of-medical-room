@@ -1511,6 +1511,8 @@ def add_service_item(visit_id):
         return jsonify({"msg": "Missing drug_id"}), 400
 
     try:
+        if isinstance(quantity, bool) or (isinstance(quantity, float) and not quantity.is_integer()):
+            raise ValueError("Invalid quantity")
         quantity = int(quantity) if quantity is not None else 1
     except Exception:
         return jsonify({"msg": "Invalid quantity"}), 400
@@ -1602,6 +1604,8 @@ def update_service_item(visit_id, item_id):
         return jsonify({"msg": "Missing quantity"}), 400
 
     try:
+        if isinstance(quantity, bool) or (isinstance(quantity, float) and not quantity.is_integer()):
+            raise ValueError("Invalid quantity")
         quantity = int(quantity)
     except Exception:
         return jsonify({"msg": "Invalid quantity"}), 400

@@ -640,7 +640,10 @@ def create_visit():
             return jsonify({"msg": f"Drug/Item {drug_id} is inactive", "item_index": idx}), 400
 
         try:
-            quantity = int(item.get("quantity"))
+            raw_quantity = item.get("quantity")
+            if isinstance(raw_quantity, bool) or (isinstance(raw_quantity, float) and not raw_quantity.is_integer()):
+                raise ValueError("Invalid quantity")
+            quantity = int(raw_quantity)
         except Exception:
             return jsonify({"msg": "Invalid quantity", "field": "quantity", "item_index": idx}), 400
         if quantity <= 0:

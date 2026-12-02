@@ -126,6 +126,37 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
                 self.assertIsNone(Payment.query.filter_by(visit_id=visit_id).first())
                 self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit_id).count(), 0)
 
+    def test_service_items_reject_fractional_and_boolean_quantities(self):
+        visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
+        token = self._login("nurse1", "123456")
+        headers = self._auth_headers(token)
+        for drug_type in (2, 3):
+            service = Drug(name=f"项目{drug_type}", type=drug_type, price=10, purchase_price=5, stock=100, status=1)
+            db.session.add(service)
+            db.session.commit()
+            url = f"/api/nurse/visits/{visit_id}/service-items"
+            valid = self.client.post(url, headers=headers, json={"drug_id": service.id, "quantity": "2"})
+            self.assertEqual(valid.status_code, 201)
+            item_id = valid.get_json()["data"]["item_id"]
+            updated = self.client.put(f"{url}/{item_id}", headers=headers, json={"quantity": 2.0})
+            self.assertEqual(updated.status_code, 200)
+            original_total = db.session.get(Visit, visit_id).total_amount
+            original_logs = OperationLog.query.count()
+            original_count = PrescriptionItem.query.count()
+            for quantity in (1.5, True, False):
+                for method, target in (("post", url), ("put", f"{url}/{item_id}")):
+                    with self.subTest(drug_type=drug_type, quantity=quantity, method=method):
+                        response = getattr(self.client, method)(target, headers=headers, json={
+                            "drug_id": service.id, "quantity": quantity,
+                        })
+                        self.assertEqual(response.status_code, 400)
+                        db.session.expire_all()
+                        item = db.session.get(PrescriptionItem, item_id)
+                        self.assertEqual((item.quantity, item.amount, item.purchase_cost), (2, 20, 10))
+                        self.assertEqual(db.session.get(Visit, visit_id).total_amount, original_total)
+                        self.assertEqual(PrescriptionItem.query.count(), original_count)
+                        self.assertEqual(OperationLog.query.count(), original_logs)
+
     def test_cannot_execute_before_verify(self):
         visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_PENDING)
         token = self._login("nurse1", "123456")
