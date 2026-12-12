@@ -143,6 +143,7 @@
                   :precision="2" 
                   :step="0.5"
                   size="small"
+                  @change="discountTouched = true"
                 />
                 <span>元</span>
                 <span style="color: #909399; font-size: 12px;">（应收 ¥{{ visitDetail.consultation_fee.toFixed(2) }}）</span>
@@ -155,6 +156,7 @@
                   :precision="2" 
                   :step="0.5"
                   size="small"
+                  @change="discountTouched = true"
                 />
                 <span>元</span>
                 <span style="color: #909399; font-size: 12px;">（应收 ¥{{ itemTotalFromItems.toFixed(2) }}，药品成本参考 ¥{{ drugCostTotal.toFixed(2) }}）</span>
@@ -317,6 +319,7 @@ const paymentMethod = ref('cash')
 const employeeDiscount = ref(false)
 const actualConsultationFee = ref(0)
 const actualDrugAmount = ref(0)
+const discountTouched = ref(false)
 const showReceipt = ref(false)
 const receiptData = ref(null)
 const verifying = ref(false)
@@ -457,12 +460,24 @@ const fetchDetail = async ({ resetDiscountAmounts = false } = {}) => {
     const res = await request.get(`/nurse/visits/${visitId}`)
     visitDetail.value = res.data
     employeeDiscount.value = visitDetail.value?.patient?.patient_type === 'staff'
-    if (employeeDiscount.value && resetDiscountAmounts) {
-      actualConsultationFee.value = Number(visitDetail.value.consultation_fee) || 0
-      actualDrugAmount.value = itemTotalFromItems.value
-    } else if (!employeeDiscount.value) {
+    if (!employeeDiscount.value) {
+      discountTouched.value = false
       actualConsultationFee.value = 0
       actualDrugAmount.value = 0
+    } else if (resetDiscountAmounts || !discountTouched.value) {
+      discountTouched.value = false
+      actualConsultationFee.value = Number(visitDetail.value.consultation_fee) || 0
+      actualDrugAmount.value = itemTotalFromItems.value
+    } else {
+      // 护士已手填实收：保留原值，仅在应收变小时压到上限，避免提交被拒
+      actualConsultationFee.value = Math.min(
+        Number(actualConsultationFee.value) || 0,
+        Number(visitDetail.value.consultation_fee) || 0
+      )
+      actualDrugAmount.value = Math.min(
+        Number(actualDrugAmount.value) || 0,
+        itemTotalFromItems.value
+      )
     }
   } catch (error) {
     ElMessage.error(error.msg || '获取处方详情失败')
@@ -539,7 +554,7 @@ const submitModify = async () => {
     })
     ElMessage.success('改价已保存')
     showModify.value = false
-    await fetchDetail({ resetDiscountAmounts: true })
+    await fetchDetail()
   } catch (error) {
     ElMessage.error(error.msg || '改价失败')
   } finally {
@@ -628,7 +643,7 @@ const submitAddService = async () => {
     })
     ElMessage.success('添加成功')
     showAddService.value = false
-    await fetchDetail({ resetDiscountAmounts: true })
+    await fetchDetail()
   } catch (error) {
     ElMessage.error(error.msg || '添加失败')
   } finally {
@@ -642,10 +657,10 @@ const handleServiceQuantityChange = async (item) => {
     await request.put(`/nurse/visits/${visitId}/service-items/${item.item_id}`, {
       quantity: item.quantity
     })
-    await fetchDetail({ resetDiscountAmounts: true })
+    await fetchDetail()
   } catch (error) {
     ElMessage.error(error.msg || '修改失败')
-    await fetchDetail({ resetDiscountAmounts: true })
+    await fetchDetail()
   }
 }
 
@@ -669,7 +684,7 @@ const handleDeleteService = async (item) => {
   try {
     await request.delete(`/nurse/visits/${visitId}/service-items/${item.item_id}`)
     ElMessage.success('删除成功')
-    await fetchDetail({ resetDiscountAmounts: true })
+    await fetchDetail()
   } catch (error) {
     ElMessage.error(error.msg || '删除失败')
   }

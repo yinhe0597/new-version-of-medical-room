@@ -396,6 +396,8 @@ def inbound_stock():
             return jsonify({"msg": "min_sale_unit unit mismatch with pack_specification", "field": "min_sale_unit"}), 400
         retail_amount = retail_meta["min_sale_amount"]
         retail_unit_text = f"{retail_amount}{unit_name}"
+        if min_sale_price is None:
+            return jsonify({"msg": "min_sale_price is required when retail_enabled", "field": "min_sale_price"}), 400
 
     try:
         prices = validate_prices(data.get("pack_price"), min_sale_price if retail_enabled else None, pack_amount, retail_amount or 1)

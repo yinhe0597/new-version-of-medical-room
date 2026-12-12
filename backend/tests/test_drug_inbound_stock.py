@@ -507,6 +507,42 @@ class DrugInboundStockTestCase(unittest.TestCase):
         resp = self.client.post("/api/nurse/inbound", json=payload, headers=self.headers)
         self.assertEqual(resp.status_code, 400)
 
+    def test_inbound_requires_min_sale_price_when_retail_enabled(self):
+        payload = {
+            "type": 1,
+            "name": "药品D",
+            "batch_no": "B004",
+            "pack_specification": "20 mg×100粒/瓶",
+            "pack_price": 10.0,
+            "purchase_price": 6.0,
+            "inbound_quantity": 1,
+            "retail_enabled": True,
+            "min_sale_unit": "2粒",
+        }
+        resp = self.client.post("/api/nurse/inbound", json=payload, headers=self.headers)
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json()["field"], "min_sale_price")
+        self.assertEqual(Drug.query.filter_by(batch_no="B004").count(), 0)
+
+    def test_inbound_rejects_non_divisible_min_sale_unit(self):
+        payload = {
+            "type": 1,
+            "name": "药品E",
+            "batch_no": "B005",
+            "pack_specification": "20 mg×25粒/瓶",
+            "pack_price": 10.0,
+            "purchase_price": 6.0,
+            "inbound_quantity": 1,
+            "retail_enabled": True,
+            "min_sale_unit": "10粒",
+            "min_sale_price": 5.0,
+        }
+        resp = self.client.post("/api/nurse/inbound", json=payload, headers=self.headers)
+        self.assertEqual(resp.status_code, 400)
+        self.assertEqual(resp.get_json()["field"], "min_sale_unit")
+        self.assertEqual(Drug.query.filter_by(batch_no="B005").count(), 0)
+        self.assertEqual(DrugStockGroup.query.filter_by(batch_no="B005").count(), 0)
+
     def test_inbound_duplicate_batch_returns_409(self):
         payload = {
             "type": 1,

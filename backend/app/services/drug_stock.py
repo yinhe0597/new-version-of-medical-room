@@ -78,6 +78,12 @@ def validate_prices(pack_price, min_sale_price, pack_amount, min_sale_amount):
     if pack_price_val <= 0:
         raise ValidationError("pack_price must be > 0", field="pack_price")
 
+    if pack_amount <= 0 or min_sale_amount <= 0:
+        raise ValidationError("Invalid pack/min_sale amounts", field="min_sale_unit")
+
+    if pack_amount % min_sale_amount != 0:
+        raise ValidationError("pack_amount must be divisible by min_sale_amount", field="min_sale_unit")
+
     if min_sale_price is None:
         return {"pack_price": pack_price_val, "min_sale_price": None, "threshold": None}
 
@@ -87,12 +93,6 @@ def validate_prices(pack_price, min_sale_price, pack_amount, min_sale_amount):
         raise ValidationError("Invalid min_sale_price", field="min_sale_price")
     if min_sale_price_val <= 0:
         raise ValidationError("min_sale_price must be > 0", field="min_sale_price")
-
-    if pack_amount <= 0 or min_sale_amount <= 0:
-        raise ValidationError("Invalid pack/min_sale amounts", field="min_sale_unit")
-
-    if pack_amount % min_sale_amount != 0:
-        raise ValidationError("pack_amount must be divisible by min_sale_amount", field="min_sale_unit")
 
     threshold = pack_price_val * (min_sale_amount / pack_amount)
     if min_sale_price_val <= threshold:
