@@ -4,7 +4,7 @@
 
 **An integrated platform for consultations, prescriptions, payments, inventory, and reporting**
 
-[![Version](https://img.shields.io/badge/version-open0.1.0-red)](VERSION)
+[![Version](https://img.shields.io/badge/version-open0.1.1-red)](VERSION)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://python.org)
 [![Vue](https://img.shields.io/badge/Vue-3-42b883)](https://vuejs.org)
 [![Database](https://img.shields.io/badge/Database-SQLite%20%7C%20MySQL-336791)](docs/部署与维护说明.md)

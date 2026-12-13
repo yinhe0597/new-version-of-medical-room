@@ -4,7 +4,7 @@
 
 **面向学校医务室的诊疗、处方、收费、库存与统计一体化系统**
 
-[![Version](https://img.shields.io/badge/version-open0.1.0-red)](VERSION)
+[![Version](https://img.shields.io/badge/version-open0.1.1-red)](VERSION)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](https://python.org)
 [![Vue](https://img.shields.io/badge/Vue-3-42b883)](https://vuejs.org)
 [![Database](https://img.shields.io/badge/Database-SQLite%20%7C%20MySQL-336791)](docs/部署与维护说明.md)
@@ -42,7 +42,7 @@
 
 ## 📦 获取发布包
 
-`open0.1.0` Linux x86_64 安装包已发布到 [Gitee Release](https://gitee.com/luo-yinhe/new-version-of-medical-room/releases/tag/open0.1.0)，提供：
+`open0.1.1` Linux x86_64 安装包已发布到 [Gitee Release](https://gitee.com/luo-yinhe/new-version-of-medical-room/releases/tag/open0.1.1)，提供：
 
 - `tar.gz`：适合服务器部署和 `run.sh` 管理；
 - `AppImage`：适合桌面 Linux，若系统缺少 FUSE 2，可先解压后运行。
