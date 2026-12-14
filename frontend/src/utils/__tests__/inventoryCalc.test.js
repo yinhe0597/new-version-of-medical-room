@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
+  getExpiryDays,
+  disableExpiredDate,
   calcGroupRetailLimit,
   calcGroupTotalUnits,
   splitGroupStock
@@ -22,4 +24,22 @@ describe('inventoryCalc utils (Inventory)', () => {
     expect(splitGroupStock(320, 100, 10)).toEqual({ packs: 3, retailUnits: 2 })
     expect(splitGroupStock(320, 100, 0)).toEqual({ packs: 3, retailUnits: 0 })
   })
+})
+
+it('按上海日历日计算有效期与预警边界', () => {
+  const now = new Date('2026-07-09T16:00:00Z')
+  expect(getExpiryDays('2026-07-09', now)).toBe(-1)
+  expect(getExpiryDays('2026-07-10', now)).toBe(0)
+  expect(getExpiryDays('2026-08-09', now)).toBe(30)
+})
+
+it('上海跨日后禁选昨天，允许选择今天', () => {
+  vi.useFakeTimers()
+  try {
+    vi.setSystemTime(new Date('2026-07-09T16:00:00Z'))
+    expect(disableExpiredDate(new Date(2026, 6, 9))).toBe(true)
+    expect(disableExpiredDate(new Date(2026, 6, 10))).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
 })

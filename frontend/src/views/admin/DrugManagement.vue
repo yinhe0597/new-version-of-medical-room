@@ -185,7 +185,7 @@
             type="date"
             placeholder="选择有效期"
             value-format="YYYY-MM-DD"
-            :disabled-date="(d) => d < new Date(new Date().setHours(0,0,0,0))"
+            :disabled-date="disableExpiredDate"
             clearable
           />
         </el-form-item>
@@ -241,6 +241,7 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue'
 import request from '@/api/request'
+import { disableExpiredDate, getExpiryDays } from '@/utils/inventoryCalc'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
@@ -351,14 +352,6 @@ const isGroupedStock = computed(() => Boolean(form.value && form.value.stock_gro
 const isGroupedRetail = computed(() => isGroupedStock.value && form.value.variant_type === 'retail')
 
 // 有效期计算工具
-const getExpiryDays = (expiryDate) => {
-  if (!expiryDate) return null
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const expiry = new Date(expiryDate)
-  return Math.ceil((expiry - today) / (1000 * 60 * 60 * 24))
-}
-
 const getExpiryTagType = (expiryDate) => {
   const days = getExpiryDays(expiryDate)
   if (days === null) return 'info'

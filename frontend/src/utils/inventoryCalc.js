@@ -32,3 +32,16 @@ export function splitGroupStock(totalUnits, packAmount, retailAmount) {
     retailUnits: retail ? Math.floor(remainder / retail) : 0
   }
 }
+
+const businessDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' })
+
+export function getExpiryDays(expiryDate, now = new Date()) {
+  if (!expiryDate) return null
+  return (Date.parse(expiryDate) - Date.parse(businessDate.format(now))) / 86400000
+}
+
+export function disableExpiredDate(day) {
+  // 日期选择器返回浏览器本地日历日，不是上海时区的时间点。
+  const selected = Date.UTC(day.getFullYear(), day.getMonth(), day.getDate())
+  return selected < Date.parse(businessDate.format(new Date()))
+}

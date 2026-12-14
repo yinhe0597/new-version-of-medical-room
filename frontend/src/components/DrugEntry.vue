@@ -145,7 +145,7 @@
             type="date"
             placeholder="选择有效期（可选）"
             value-format="YYYY-MM-DD"
-            :disabled-date="(d) => d < new Date(new Date().setHours(0,0,0,0))"
+            :disabled-date="disableExpiredDate"
             clearable
             style="width: 100%"
           />
@@ -182,7 +182,7 @@
             type="date"
             placeholder="选择有效期（可选）"
             value-format="YYYY-MM-DD"
-            :disabled-date="(d) => d < new Date(new Date().setHours(0,0,0,0))"
+            :disabled-date="disableExpiredDate"
             clearable
             style="width: 100%"
           />
@@ -220,6 +220,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/request'
+import { disableExpiredDate } from '@/utils/inventoryCalc'
 
 const router = useRouter()
 const emit = defineEmits(['submitted'])
