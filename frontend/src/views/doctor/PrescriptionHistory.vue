@@ -10,7 +10,7 @@
               type="date"
               placeholder="开始日期"
               value-format="YYYY-MM-DD"
-              @change="fetchHistory"
+              @change="handlePageChange(1)"
             />
           </div>
         </div>
@@ -64,6 +64,7 @@
           background
           layout="prev, pager, next"
           :total="total"
+          :current-page="page"
           :page-size="pageSize"
           @current-change="handlePageChange"
         />
@@ -133,6 +134,7 @@
             <el-table-column prop="specification" label="规格" width="120" />
             <el-table-column label="用法" min-width="180">
               <template #default="scope">
+                <div v-if="scope.row.is_intravenous">{{ scope.row.infusion_dosage_value }}{{ scope.row.infusion_dosage_unit }} {{ scope.row.infusion_method }}</div>
                 {{ scope.row.usage }} / {{ scope.row.dosage }} / {{ scope.row.frequency }} / {{ scope.row.timing }} ({{ scope.row.days }}天)
               </template>
             </el-table-column>
