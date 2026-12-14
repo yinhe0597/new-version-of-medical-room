@@ -379,6 +379,35 @@ class DrugInboundStockTestCase(unittest.TestCase):
             (9, 1, 10),
         )
 
+    def test_month_boundary_overflow_returns_validation_error(self):
+        for day in ("0001-01-01", "9999-12-31"):
+            with self.subTest(day=day):
+                rows, error = _compute_monthly_report(day, day)
+                self.assertIsNone(rows)
+                self.assertTrue(error)
+
+    def test_month_boundary_uses_each_snapshot_time(self):
+        day = date.today() - timedelta(days=3)
+        midnight = datetime.combine(day, time()) - timedelta(hours=8)
+        for seconds in (1, 3):
+            drug = Drug(name=f"快照{seconds}", type=1, price=10, stock=9, status=1)
+            db.session.add(drug)
+            db.session.flush()
+            db.session.add(DailyStockSnapshot(
+                drug_id=drug.id, date=day, stock=10 if seconds == 1 else 9,
+                created_at=midnight + timedelta(seconds=seconds),
+            ))
+            db.session.add(InventoryRecord(
+                drug_id=drug.id, nurse_id=self.nurse.id, old_stock=10, new_stock=9,
+                operation_type=INVENTORY_OPERATION_DISPENSE, timestamp=midnight + timedelta(seconds=2),
+            ))
+        db.session.commit()
+        rows, error = _compute_monthly_report(day.isoformat(), day.isoformat())
+        self.assertIsNone(error)
+        balances = [(r["opening_stock"], r["outbound"], r["closing_stock"])
+                    for r in rows if r["drug_name"] in ("快照1", "快照3")]
+        self.assertEqual(balances, [(10, 1, 9), (10, 1, 9)])
+
     def test_delayed_snapshot_is_normalized_to_midnight_cutoff(self):
         report_day = date.today() - timedelta(days=3)
         next_day = report_day + timedelta(days=1)

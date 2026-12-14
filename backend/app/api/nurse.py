@@ -780,9 +780,12 @@ def _compute_monthly_report(start_date_str, end_date_str):
 
     # Snapshots are taken at local midnight, so the end-of-day snapshot belongs
     # to the following calendar date.
-    start_datetime_utc = local_naive_to_utc(start_dt)
-    end_exclusive_utc = local_naive_to_utc(end_dt + timedelta(days=1))
-    closing_snapshot_date = end_date + timedelta(days=1)
+    try:
+        start_datetime_utc = local_naive_to_utc(start_dt)
+        end_exclusive_utc = local_naive_to_utc(end_dt + timedelta(days=1))
+        closing_snapshot_date = end_date + timedelta(days=1)
+    except OverflowError:
+        return None, "Date range out of bounds"
     report_today = local_now().date()
 
     # Historical reports must retain disabled items that had movements.
@@ -935,27 +938,30 @@ def _compute_monthly_report(start_date_str, end_date_str):
     disp_after_start_map, group_disp_after_start_map = outbound_maps(start_datetime_utc)
 
     def normalized_snapshot_map(snapshot_date):
-        snapshots = DailyStockSnapshot.query.filter_by(date=snapshot_date).all()
+        snapshots = DailyStockSnapshot.query.filter_by(date=snapshot_date).order_by(
+            DailyStockSnapshot.created_at
+        ).all()
         values = {snapshot.drug_id: int(snapshot.stock or 0) for snapshot in snapshots}
-        captured_times = [snapshot.created_at for snapshot in snapshots if snapshot.created_at]
-        if not captured_times:
-            return values
-
         boundary_utc = local_naive_to_utc(
             datetime.combine(snapshot_date, datetime.min.time())
         )
-        captured_at = max(captured_times)
-        if getattr(captured_at, "tzinfo", None) is not None:
-            captured_at = captured_at.astimezone(timezone.utc).replace(tzinfo=None)
-        if captured_at <= boundary_utc:
-            return values
-
-        correction_end = captured_at + timedelta(microseconds=1)
-        inventory_corrections = inventory_delta_map(boundary_utc, correction_end)
-        outbound_corrections, group_outbound_corrections = outbound_maps(
-            boundary_utc, correction_end
-        )
+        # 同一批快照复用修正结果，晚采集的快照不能影响前一批。
+        previous_cutoff = None
         for snapshot in snapshots:
+            captured_at = snapshot.created_at
+            if not captured_at:
+                continue
+            if captured_at.tzinfo is not None:
+                captured_at = captured_at.astimezone(timezone.utc).replace(tzinfo=None)
+            if captured_at <= boundary_utc:
+                continue
+            if captured_at != previous_cutoff:
+                correction_end = captured_at + timedelta(microseconds=1)
+                inventory_corrections = inventory_delta_map(boundary_utc, correction_end)
+                outbound_corrections, group_outbound_corrections = outbound_maps(
+                    boundary_utc, correction_end
+                )
+                previous_cutoff = captured_at
             drug = drug_map.get(snapshot.drug_id)
             if not drug:
                 continue
