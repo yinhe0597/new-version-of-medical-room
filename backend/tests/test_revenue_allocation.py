@@ -1,7 +1,7 @@
 import unittest
 
 from backend.app.models import Drug, Payment, PrescriptionItem, Visit
-from backend.app.services.revenue import allocate_payment_revenue
+from backend.app.services.revenue import allocate_payment_revenue, allocate_revenue
 
 
 class RevenueAllocationTestCase(unittest.TestCase):
@@ -39,6 +39,17 @@ class RevenueAllocationTestCase(unittest.TestCase):
         )
         self.assertEqual(result["cost"], 6.0)
         self.assertEqual(result["profit"], 4.0)
+
+    def test_missing_weights_preserve_explicit_consultation(self):
+        result = allocate_revenue(10, 5, {}, 0, explicit_consult=2, explicit_items=8)
+        self.assertEqual((result["consultation"], result["drug"]), (2, 8))
+
+    def test_two_cents_across_four_categories_never_go_negative(self):
+        weights = {"drug": 1, "service": 1, "consumable": 1}
+        result = allocate_revenue(0.02, 1, weights, 0)
+        amounts = [result[key] for key in ("consultation", *weights)]
+        self.assertGreaterEqual(min(amounts), 0)
+        self.assertAlmostEqual(sum(amounts), 0.02)
 
     def test_legacy_discount_is_allocated_proportionally(self):
         visit = Visit(consultation_fee=5)

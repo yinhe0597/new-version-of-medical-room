@@ -22,7 +22,9 @@ def _allocate(total, weights, keys):
     positive_weights = {key: max(_decimal(weights.get(key)), Decimal("0")) for key in keys}
     weight_total = sum(positive_weights.values(), Decimal("0"))
     result = {key: Decimal("0") for key in keys}
-    if total == 0 or weight_total == 0:
+    if weight_total == 0:
+        # 沿用历史无权重记录归入药品的规则，仅兜底本次待分摊金额。
+        result["drug"] = total
         return result
 
     for key in keys:
@@ -31,9 +33,13 @@ def _allocate(total, weights, keys):
         )
 
     residual = total - sum(result.values(), Decimal("0"))
-    if residual:
-        target = max(keys, key=lambda key: positive_weights[key])
-        result[target] += residual
+    # 保留最大权重优先的规则，但不能从某一分类扣除超过其余额的尾差。
+    for key in sorted(keys, key=positive_weights.get, reverse=True):
+        if not residual:
+            break
+        correction = max(residual, -result[key])
+        result[key] += correction
+        residual -= correction
     return result
 
 
@@ -64,9 +70,9 @@ def allocate_revenue(
         item_total = max(_money(explicit_items), Decimal("0"))
         if abs((consultation + item_total) - actual_total) <= CENT:
             actual = {key: Decimal("0") for key in REVENUE_KEYS}
-            actual["consultation"] = consultation
+            actual["consultation"] = min(consultation, actual_total)
             actual.update(_allocate(
-                item_total,
+                actual_total - actual["consultation"],
                 original,
                 ("drug", "service", "consumable"),
             ))
@@ -74,16 +80,6 @@ def allocate_revenue(
             actual = _allocate(actual_total, original, REVENUE_KEYS)
     else:
         actual = _allocate(actual_total, original, REVENUE_KEYS)
-
-    # A zero-weight historical record still needs to reconcile to its payment.
-    if actual_total and not any(actual.values()):
-        actual["drug"] = actual_total
-    residual = actual_total - sum(actual.values(), Decimal("0"))
-    if residual:
-        target = max(REVENUE_KEYS, key=lambda key: original[key])
-        if not original[target]:
-            target = "drug"
-        actual[target] += residual
 
     return {
         "consultation": float(actual["consultation"]),
