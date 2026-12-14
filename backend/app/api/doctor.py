@@ -650,8 +650,11 @@ def create_visit():
             return jsonify({"msg": "Invalid quantity", "field": "quantity", "item_index": idx}), 400
 
         try:
-            days = int(item.get("days", 1))
-        except Exception:
+            raw_days = item.get("days", 1)
+            if isinstance(raw_days, bool) or (isinstance(raw_days, float) and not raw_days.is_integer()):
+                raise ValueError("Invalid days")
+            days = int(raw_days)
+        except (TypeError, ValueError, OverflowError):
             return jsonify({"msg": "Invalid days", "field": "days", "item_index": idx}), 400
         if days <= 0:
             return jsonify({"msg": "Invalid days", "field": "days", "item_index": idx}), 400
@@ -661,9 +664,18 @@ def create_visit():
             vals = {f: (item.get(f) or "").strip() for f in ["usage", "dosage", "frequency", "timing"]}
             if not any(vals.values()):
                 return jsonify({"msg": "请至少填写用法、用量、频次、时间中的一项", "field": "prescription", "item_index": idx}), 400
+        infusion_value = item.get("infusion_dosage_value")
         if is_intravenous:
-            if not (item.get('infusion_dosage_value') is not None and item.get('infusion_dosage_unit')):
-                return jsonify({"msg": "静脉给药需填写用量数值和单位", "field": "infusion_dosage", "item_index": idx}), 400
+            try:
+                if isinstance(infusion_value, bool):
+                    raise ValueError
+                infusion_value = float(infusion_value)
+                if not math.isfinite(infusion_value) or infusion_value <= 0:
+                    raise ValueError
+            except (TypeError, ValueError, OverflowError):
+                return jsonify({"msg": "静脉给药用量必须为有限正数", "field": "infusion_dosage", "item_index": idx}), 400
+            if not item.get('infusion_dosage_unit'):
+                return jsonify({"msg": "静脉给药需填写用量单位", "field": "infusion_dosage", "item_index": idx}), 400
             if not (item.get('infusion_method') or "").strip():
                 return jsonify({"msg": "静脉给药需选择给药方式", "field": "infusion_method", "item_index": idx}), 400
 
@@ -707,7 +719,7 @@ def create_visit():
                 "purchase_cost": purchase_cost,
                 "is_intravenous": is_intravenous,
                 "infusion_group": item.get("infusion_group"),
-                "infusion_dosage_value": item.get("infusion_dosage_value"),
+                "infusion_dosage_value": infusion_value,
                 "infusion_dosage_unit": item.get("infusion_dosage_unit"),
                 "infusion_method": item.get("infusion_method"),
             })
@@ -754,7 +766,7 @@ def create_visit():
             "purchase_cost": purchase_cost,
             "is_intravenous": is_intravenous2,
             "infusion_group": item.get("infusion_group"),
-            "infusion_dosage_value": item.get("infusion_dosage_value"),
+            "infusion_dosage_value": infusion_value,
             "infusion_dosage_unit": item.get("infusion_dosage_unit"),
             "infusion_method": item.get("infusion_method"),
         })

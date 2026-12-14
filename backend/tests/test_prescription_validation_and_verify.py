@@ -166,6 +166,31 @@ class PrescriptionValidationAndVerifyTestCase(unittest.TestCase):
                 self.assertEqual(response.get_json()["field"], "quantity")
                 self.assertEqual(Visit.query.count(), 0)
 
+    def _submit_item(self, **fields):
+        return self.client.post("/api/doctor/visits", headers=self.doctor_headers, json={
+            "patient_id": self.patient.id, "diagnosis": "测试",
+            "items": [{"drug_id": self.drug.id, "quantity": 1, "usage": "测试", **fields}],
+        })
+
+    def test_prescription_days_must_be_whole(self):
+        for days in (1.5, True):
+            with self.subTest(days=days):
+                response = self._submit_item(days=days)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["field"], "days")
+        self.assertEqual(Visit.query.count(), 0)
+        self.assertEqual(self._submit_item(days="2").status_code, 201)
+
+    def test_prescription_infusion_requires_positive_finite_value(self):
+        fields = {"is_intravenous": True, "infusion_method": "静滴", "infusion_dosage_unit": "ml"}
+        for value in (0, -1, True, "Infinity", "NaN"):
+            with self.subTest(value=value):
+                response = self._submit_item(infusion_dosage_value=value, **fields)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["field"], "infusion_dosage")
+        self.assertEqual(Visit.query.count(), 0)
+        self.assertEqual(self._submit_item(infusion_dosage_value=1.5, **fields).status_code, 201)
+
     def test_create_visit_requires_items(self):
         payload = {
             "patient_id": self.patient.id,
