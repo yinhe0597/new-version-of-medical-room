@@ -1236,6 +1236,8 @@ def update_drug(id):
             data['purchase_price'] = _nonnegative_float(data['purchase_price'], 'purchase_price')
         if 'price' in data:
             data['price'] = _nonnegative_float(data['price'], 'price')
+        if drug.type == data.get('type', drug.type) == 2 and data.get('stock') == -1:
+            data.pop('stock')
         if 'stock' in data:
             data['stock'] = _nonnegative_int(data['stock'], 'stock')
         if data.get('scattered_price') not in (None, ''):
@@ -1288,7 +1290,7 @@ def update_drug(id):
         if data['expiry_date']:
             try:
                 new_expiry = date.fromisoformat(data['expiry_date'])
-                if new_expiry < local_now().date():
+                if new_expiry != drug.expiry_date and new_expiry < local_now().date():
                     return jsonify({"msg": "有效期不能早于当前日期"}), 400
                 drug.expiry_date = new_expiry
             except ValueError:

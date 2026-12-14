@@ -41,6 +41,34 @@ class AdminSafetyWorkflowsTestCase(unittest.TestCase):
         )
         self.headers = {"Authorization": f"Bearer {login.get_json()['access_token']}"}
 
+    def test_edit_form_keeps_existing_expired_date(self):
+        expired = utcnow().date() - timedelta(days=10)
+        drug = Drug(name="历史药品", type=1, stock=5, price=10, expiry_date=expired)
+        db.session.add(drug)
+        db.session.commit()
+        url = f"/api/admin/drugs/{drug.id}"
+        payload = {"name": drug.name, "type": 1, "stock": 5, "price": 10,
+                   "expiry_date": expired.isoformat(), "storage_location": "A2"}
+        self.assertEqual(self.client.put(url, headers=self.headers, json=payload).status_code, 200)
+        db.session.refresh(drug)
+        self.assertEqual((drug.storage_location, drug.expiry_date), ("A2", expired))
+        payload["expiry_date"] = (expired + timedelta(days=1)).isoformat()
+        self.assertEqual(self.client.put(url, headers=self.headers, json=payload).status_code, 400)
+        self.assertEqual(self.client.put(url, headers=self.headers, json={"stock": -1}).status_code, 400)
+
+    def test_edit_form_keeps_service_stock_marker(self):
+        service = Drug(name="诊疗项目", type=2, stock=-1, price=10, variant_type="service")
+        db.session.add(service)
+        db.session.commit()
+        response = self.client.put(
+            f"/api/admin/drugs/{service.id}", headers=self.headers,
+            json={"name": service.name, "type": 2, "stock": -1, "price": 12},
+        )
+        self.assertEqual(response.status_code, 200)
+        db.session.refresh(service)
+        self.assertEqual((service.price, service.stock), (12, -1))
+        self.assertEqual(InventoryRecord.query.count(), 0)
+
     def tearDown(self):
         db.session.remove()
         db.drop_all()
