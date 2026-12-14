@@ -314,6 +314,28 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         token = self._login("nurse1", "123456")
         return self._auth_headers(token)
 
+    def test_verify_service_without_inventory(self):
+        self.drug.type = 2
+        self.drug.stock = 0
+        visit_id, _ = self._create_visit_with_item()
+        url = f"/api/nurse/visits/{visit_id}"
+        headers = self._nurse_headers()
+        self.assertEqual(self.client.post(url + "/verify", headers=headers).status_code, 200)
+        paid = self.client.post(url + "/execute", headers=headers, json={"payment_method": "cash"})
+        self.assertEqual(paid.status_code, 200)
+        self.assertEqual(self.drug.stock, 0)
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit_id).count(), 0)
+
+    def test_verify_rejects_drug_disabled_after_prescription(self):
+        visit_id, _ = self._create_visit_with_item()
+        self.drug.status = 0
+        db.session.commit()
+        response = self.client.post(f"/api/nurse/visits/{visit_id}/verify", headers=self._nurse_headers())
+        self.assertEqual(response.status_code, 400)
+        visit = db.session.get(Visit, visit_id)
+        self.assertEqual(visit.status, VISIT_STATUS_PENDING)
+        self.assertIsNone(visit.verified_at)
+
     def test_inactive_service_item_is_not_added(self):
         visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
         service = Drug(name="停用项目", type=2, price=8, status=0)

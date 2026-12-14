@@ -1297,6 +1297,8 @@ def verify_visit(visit_id):
     for item in items:
         if item.drug is None:
             return jsonify({"msg": "Prescription item has no drug"}), 400
+        if item.drug.status != 1:
+            return jsonify({"msg": "处方包含已停用药品或项目，无法审核"}), 400
         qty = int(item.quantity or 0)
         if qty <= 0:
             return jsonify({"msg": "Invalid quantity"}), 400
@@ -1305,6 +1307,8 @@ def verify_visit(visit_id):
         if not is_stock_item:
             if item.is_scattered:
                 return jsonify({"msg": "Non-drug item cannot be scattered"}), 400
+            if item.drug.type == 2:
+                continue
             stock_val = item.drug.stock
             if stock_val is None or int(stock_val) < 0:
                 continue
