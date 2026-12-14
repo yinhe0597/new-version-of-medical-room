@@ -117,9 +117,9 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
         self.assertEqual(detail["diagnosis"], "")
         self.assertEqual(detail["chief_complaint"], "")
 
-    def _assert_outbound_count(self, expected):
+    def _assert_outbound_count(self, expected, keyword=""):
         url = "/api/admin/statistics/drug-outbound"
-        query = {"start_date": "2026-07-10", "end_date": "2026-07-10"}
+        query = {"start_date": "2026-07-10", "end_date": "2026-07-10", "keyword": keyword}
         response = self.client.get(url, headers=self.headers, query_string=query)
         self.assertEqual(response.status_code, 200)
         data = response.get_json()["data"]
@@ -130,6 +130,23 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
         self.assertEqual(data["summary"], {
             "total_records": expected, "total_quantity": expected, "total_amount": expected * 10,
         })
+
+    def test_outbound_filter_literal_concentration(self):
+        self.drug.specification = "5ml"
+        db.session.commit()
+        self._assert_outbound_count(0, "5%")
+        self.drug.specification = "5% 100ml"
+        db.session.commit()
+        self._assert_outbound_count(1, "5%")
+
+    def test_outbound_filter_reversed_dates(self):
+        for suffix in ("", "/export"):
+            with self.subTest(suffix=suffix):
+                response = self.client.get(
+                    "/api/admin/statistics/drug-outbound" + suffix, headers=self.headers,
+                    query_string={"start_date": "2026-07-11", "end_date": "2026-07-10"},
+                )
+                self.assertEqual(response.status_code, 400)
 
     def test_paid_outbound_excludes_revoked_payment(self):
         Payment.query.one().status = "revoked"

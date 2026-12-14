@@ -2384,6 +2384,8 @@ def get_drug_outbound_records():
             start = end - timedelta(days=1)
         if end is None:
             end = start + timedelta(days=1)
+        if start >= end:
+            return jsonify({"msg": "Invalid date range"}), 400
     except Exception:
         return jsonify({"msg": "Invalid date format"}), 400
 
@@ -2425,7 +2427,10 @@ def get_drug_outbound_records():
     if nurse_id:
         q = q.filter(Payment.nurse_id == nurse_id)
     if keyword:
-        q = q.filter(func.lower(Drug.name).contains(keyword.lower()) | func.lower(Drug.specification).contains(keyword.lower()))
+        q = q.filter(
+            func.lower(Drug.name).contains(keyword.lower(), autoescape=True)
+            | func.lower(Drug.specification).contains(keyword.lower(), autoescape=True)
+        )
 
     total_records = q.count()
     agg = q.with_entities(
@@ -2521,6 +2526,8 @@ def export_drug_outbound_records():
             start = end - timedelta(days=1)
         if end is None:
             end = start + timedelta(days=1)
+        if start >= end:
+            return jsonify({"msg": "Invalid date range"}), 400
     except Exception:
         return jsonify({"msg": "Invalid date format"}), 400
 
@@ -2559,7 +2566,10 @@ def export_drug_outbound_records():
     if nurse_id:
         q = q.filter(Payment.nurse_id == nurse_id)
     if keyword:
-        q = q.filter(func.lower(Drug.name).contains(keyword.lower()) | func.lower(Drug.specification).contains(keyword.lower()))
+        q = q.filter(
+            func.lower(Drug.name).contains(keyword.lower(), autoescape=True)
+            | func.lower(Drug.specification).contains(keyword.lower(), autoescape=True)
+        )
 
     rows = q.order_by(Payment.payment_date.asc(), Visit.id.asc()).all()
 
