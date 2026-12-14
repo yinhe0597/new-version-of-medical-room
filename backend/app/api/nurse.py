@@ -1541,7 +1541,10 @@ def add_service_item(visit_id):
     user_id = get_jwt_identity()
     now = utcnow()
 
-    amount = float(drug.price or 0) * quantity
+    try:
+        amount = _parse_nonnegative_money(Decimal(str(drug.price or 0)) * quantity)
+    except ValueError:
+        return jsonify({"msg": "项目金额无效"}), 400
     purchase_cost = round(float(drug.purchase_price or 0) * quantity, 2)
     item = PrescriptionItem(
         visit_id=visit.id,
@@ -1633,9 +1636,10 @@ def update_service_item(visit_id, item_id):
     old_amount = item.amount
 
     item.quantity = quantity
-    item.amount = round(float(item.price_at_visit or 0) * quantity, 2)
-    if item.new_amount is not None:
-        item.new_amount = item.amount
+    if quantity != old_quantity:
+        item.amount = round(float(item.price_at_visit or 0) * quantity, 2)
+        if item.new_amount is not None:
+            item.new_amount = item.amount
     item.purchase_cost = round(float(item.drug.purchase_price or 0) * quantity, 2)
     item.modified_by = int(user_id)
     item.modified_at = now

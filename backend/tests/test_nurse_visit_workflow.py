@@ -350,6 +350,30 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         self.assertEqual(PrescriptionItem.query.filter_by(visit_id=visit_id).count(), 1)
         self.assertEqual(db.session.get(Visit, visit_id).total_amount, 25)
 
+    def test_service_amount_unchanged_when_resaving_same_quantity(self):
+        self.drug.type = 2
+        visit_id, item_id = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED, quantity=3)
+        headers = self._nurse_headers()
+        url = f"/api/nurse/visits/{visit_id}"
+        changed = self.client.put(f"{url}/items/{item_id}/modify", headers=headers,
+                                  json={"new_amount": 10, "modify_reason": "按总价调整"})
+        self.assertEqual(changed.status_code, 200)
+        saved = self.client.put(f"{url}/service-items/{item_id}", headers=headers, json={"quantity": 3})
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.get_json()["data"]["total_amount"], 15)
+        self.assertEqual(db.session.get(PrescriptionItem, item_id).new_amount, 10)
+
+    def test_service_amount_rounds_to_cents_on_add(self):
+        visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
+        service = Drug(name="精度测试", type=2, price=0.335, status=1)
+        db.session.add(service)
+        db.session.commit()
+        response = self.client.post(f"/api/nurse/visits/{visit_id}/service-items",
+                                    headers=self._nurse_headers(), json={"drug_id": service.id, "quantity": 1})
+        self.assertEqual(response.status_code, 201)
+        data = response.get_json()["data"]
+        self.assertEqual((data["amount"], data["total_amount"]), (0.34, 25.34))
+
     def test_service_item_quantity_changes_are_audited(self):
         service = Drug(
             name="诊察费项目",
