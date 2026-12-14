@@ -1523,6 +1523,8 @@ def add_service_item(visit_id):
         return jsonify({"msg": "Quantity must be > 0"}), 400
 
     drug = db.get_or_404(Drug, drug_id)
+    if drug.status != 1:
+        return jsonify({"msg": "不能追加已停用的诊疗项目或耗材"}), 400
     if drug.type not in (2, 3):
         return jsonify({"msg": "Only service/consumable items (type=2/3) can be added by nurse"}), 400
 
@@ -1621,7 +1623,9 @@ def update_service_item(visit_id, item_id):
     old_amount = item.amount
 
     item.quantity = quantity
-    item.amount = float(item.price_at_visit or 0) * quantity
+    item.amount = round(float(item.price_at_visit or 0) * quantity, 2)
+    if item.new_amount is not None:
+        item.new_amount = item.amount
     item.purchase_cost = round(float(item.drug.purchase_price or 0) * quantity, 2)
     item.modified_by = int(user_id)
     item.modified_at = now

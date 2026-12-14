@@ -310,6 +310,24 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         self.assertIsNotNone(payment)
         self.assertAlmostEqual(payment.amount, 29.0, places=6)
 
+    def _nurse_headers(self):
+        token = self._login("nurse1", "123456")
+        return self._auth_headers(token)
+
+    def test_inactive_service_item_is_not_added(self):
+        visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
+        service = Drug(name="停用项目", type=2, price=8, status=0)
+        db.session.add(service)
+        db.session.commit()
+        headers = self._nurse_headers()
+        response = self.client.post(
+            f"/api/nurse/visits/{visit_id}/service-items", headers=headers,
+            json={"drug_id": service.id, "quantity": 1},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(PrescriptionItem.query.filter_by(visit_id=visit_id).count(), 1)
+        self.assertEqual(db.session.get(Visit, visit_id).total_amount, 25)
+
     def test_service_item_quantity_changes_are_audited(self):
         service = Drug(
             name="诊察费项目",
@@ -326,8 +344,7 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         item = PrescriptionItem.query.filter_by(visit_id=visit_id).one()
         item.drug_id = service.id
         db.session.commit()
-        token = self._login("nurse1", "123456")
-        headers = self._auth_headers(token)
+        headers = self._nurse_headers()
 
         response = self.client.put(
             f"/api/nurse/visits/{visit_id}/service-items/{item.id}",
@@ -335,6 +352,8 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
             json={"quantity": 3},
         )
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"]["total_amount"], 29)
+        self.assertEqual(item.new_amount, 24)
         update_log = OperationLog.query.filter_by(
             action_type="nurse_update_service_item",
             target_id=item.id,
