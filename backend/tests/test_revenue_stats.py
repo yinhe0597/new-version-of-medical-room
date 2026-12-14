@@ -136,6 +136,24 @@ class RevenueStatsTestCase(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertEqual(response.get_json()["msg"], "Invalid start_time or end_time")
 
+    def test_report_period_must_be_recognized(self):
+        for suffix in ("", "/export"):
+            url = "/api/admin/statistics/revenue" + suffix
+            with self.subTest(url=url):
+                response = self.client.get(url, headers=self.headers, query_string={"type": "typo"})
+                self.assertEqual(response.status_code, 400)
+                yearly = self.client.get(url, headers=self.headers, query_string={"type": "yearly"})
+                self.assertEqual(yearly.status_code, 200)
+
+    def test_report_rejects_reversed_range_but_accepts_same_day(self):
+        for url in ("/api/admin/statistics/revenue", "/api/admin/statistics/revenue/export",
+                    "/api/finance/revenue/by-type"):
+            with self.subTest(url=url):
+                query = {"start_time": "2026-07-02", "end_time": "2026-07-01"}
+                self.assertEqual(self.client.get(url, headers=self.headers, query_string=query).status_code, 400)
+                query["end_time"] = query["start_time"]
+                self.assertEqual(self.client.get(url, headers=self.headers, query_string=query).status_code, 200)
+
     def test_revenue_by_type_rejects_invalid_dates(self):
         response = self.client.get(
             "/api/finance/revenue/by-type",

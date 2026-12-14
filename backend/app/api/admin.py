@@ -2028,10 +2028,15 @@ def get_revenue_stats():
                     end = local_naive_to_utc(datetime(target_year + 1, 1, 1))
                 else:
                     end = local_naive_to_utc(datetime(target_year, target_month + 1, 1))
-            else:
+            elif stats_type == "yearly":
                 target_year = int(target_date_str.split("-")[0])
                 start = local_naive_to_utc(datetime(target_year, 1, 1))
                 end = local_naive_to_utc(datetime(target_year + 1, 1, 1))
+            else:
+                return jsonify({"msg": "Invalid type"}), 400
+
+        if start >= end:
+            return jsonify({"msg": "Invalid date range"}), 400
 
         query = Payment.query.join(Visit).filter(
             db.or_(Payment.status.is_(None), Payment.status != 'revoked'),
@@ -2184,6 +2189,8 @@ def export_revenue_stats():
                 start = end - timedelta(days=1)
             if end is None:
                 end = start + timedelta(days=1)
+            if start >= end:
+                return jsonify({"msg": "Invalid date range"}), 400
             date_label = f"{utc_naive_to_local(start).strftime('%Y%m%d_%H%M')}-{utc_naive_to_local(end - timedelta(seconds=1)).strftime('%Y%m%d_%H%M')}"
         else:
             if stats_type == "daily":

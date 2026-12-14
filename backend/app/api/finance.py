@@ -186,6 +186,9 @@ def finance_revenue_by_type():
         start = local_naive_to_utc(datetime.combine((now - timedelta(days=30)).date(), datetime.min.time()))
         end = now_utc
 
+    if start >= end:
+        return jsonify({"msg": "Invalid date range"}), 400
+
     payments = Payment.query.filter(
         db.or_(Payment.status.is_(None), Payment.status != 'revoked'),
         Payment.payment_date >= start,
