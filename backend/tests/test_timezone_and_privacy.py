@@ -117,6 +117,31 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
         self.assertEqual(detail["diagnosis"], "")
         self.assertEqual(detail["chief_complaint"], "")
 
+    def _assert_outbound_count(self, expected):
+        url = "/api/admin/statistics/drug-outbound"
+        query = {"start_date": "2026-07-10", "end_date": "2026-07-10"}
+        response = self.client.get(url, headers=self.headers, query_string=query)
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()["data"]
+        export = self.client.get(url + "/export", headers=self.headers, query_string=query)
+        self.assertEqual(export.status_code, 200)
+        workbook = load_workbook(io.BytesIO(export.data))
+        self.assertEqual((len(data["details"]), workbook["outbound"].max_row - 1), (expected, expected))
+        self.assertEqual(data["summary"], {
+            "total_records": expected, "total_quantity": expected, "total_amount": expected * 10,
+        })
+
+    def test_paid_outbound_excludes_revoked_payment(self):
+        Payment.query.one().status = "revoked"
+        db.session.commit()
+        self._assert_outbound_count(0)
+
+    def test_paid_outbound_includes_legacy_drug_and_payment(self):
+        db.session.execute(db.update(Drug).values(type=None))
+        db.session.execute(db.update(Payment).values(status=None))
+        db.session.commit()
+        self._assert_outbound_count(1)
+
     def test_finance_outbound_detail_is_deidentified(self):
         response = self.client.get(
             "/api/admin/statistics/drug-outbound",

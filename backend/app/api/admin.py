@@ -2416,7 +2416,8 @@ def get_drug_outbound_records():
         .join(PrescriptionItem, PrescriptionItem.visit_id == Visit.id)
         .join(Drug, PrescriptionItem.drug_id == Drug.id)
         .filter(Payment.payment_date >= start, Payment.payment_date < end)
-        .filter(Drug.type.in_([1, 3]))
+        .filter(db.or_(Payment.status.is_(None), Payment.status != 'revoked'))
+        .filter(db.or_(Drug.type.is_(None), Drug.type.in_([1, 3])))
     )
 
     if doctor_id:
@@ -2550,7 +2551,8 @@ def export_drug_outbound_records():
         .join(PrescriptionItem, PrescriptionItem.visit_id == Visit.id)
         .join(Drug, PrescriptionItem.drug_id == Drug.id)
         .filter(Payment.payment_date >= start, Payment.payment_date < end)
-        .filter(Drug.type.in_([1, 3]))
+        .filter(db.or_(Payment.status.is_(None), Payment.status != 'revoked'))
+        .filter(db.or_(Drug.type.is_(None), Drug.type.in_([1, 3])))
     )
     if doctor_id:
         q = q.filter(Visit.doctor_id == doctor_id)
