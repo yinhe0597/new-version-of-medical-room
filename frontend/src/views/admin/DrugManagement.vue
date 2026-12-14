@@ -544,6 +544,8 @@ const submitForm = async () => {
         }
         
         if (isEdit.value) {
+          delete payload.stock
+          delete payload.inbound_at
           await request.put(`/admin/drugs/${payload.id}`, payload)
           ElMessage.success('修改成功')
         } else {
