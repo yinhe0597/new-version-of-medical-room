@@ -75,6 +75,33 @@ class DrugInboundStockTestCase(unittest.TestCase):
         group = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
         return group, group.pack_drug, group.retail_drug
 
+    def test_stock_input_rejects_fractional_inbound(self):
+        for kind in (1, 3):
+            with self.subTest(kind=kind):
+                response = self.client.post("/api/nurse/inbound", headers=self.headers, json={
+                    "type": kind, "name": f"数量测试{kind}", "batch_no": "Q1",
+                    "pack_specification": "20 mg×100粒/瓶", "pack_price": 10,
+                    "price": 10, "purchase_price": 6, "inbound_quantity": 1.9,
+                })
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["field"], "inbound_quantity")
+        self.assertEqual(Drug.query.count(), 0)
+        self.assertEqual(InventoryRecord.query.count(), 0)
+
+    def test_stock_input_rejects_invalid_single_count(self):
+        drug = Drug(name="盘点测试", type=1, stock=5, price=10, status=1)
+        db.session.add(drug)
+        db.session.commit()
+        for value in (2_147_483_648, 1.9):
+            with self.subTest(value=value):
+                response = self.client.post("/api/nurse/inventory", headers=self.headers, json={
+                    "drug_id": drug.id, "new_stock": value, "remark": "盘点",
+                })
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["field"], "new_stock")
+        self.assertEqual(drug.stock, 5)
+        self.assertEqual(InventoryRecord.query.count(), 0)
+
     def _add_completed_item(self, drug, quantity, report_day):
         patient = Patient(name="月报患者", gender="男", student_id=f"S{drug.id}")
         db.session.add(patient)

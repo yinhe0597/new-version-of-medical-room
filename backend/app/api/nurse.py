@@ -289,6 +289,10 @@ def inbound_stock():
         db.session.commit()
         return jsonify({"data": {"drug_id": drug.id}}), 201
 
+    inbound_qty = data.get("inbound_quantity")
+    if isinstance(inbound_qty, bool) or (isinstance(inbound_qty, float) and not inbound_qty.is_integer()):
+        return jsonify({"msg": "Invalid inbound_quantity", "field": "inbound_quantity"}), 400
+
     if item_type == 3:
         specification = (data.get("specification") or "").strip()
         unit = (data.get("unit") or "").strip() or "个"
@@ -302,7 +306,7 @@ def inbound_stock():
         if price_val <= 0:
             return jsonify({"msg": "price must be > 0"}), 400
         try:
-            inbound_qty = int(data.get("inbound_quantity") or 0)
+            inbound_qty = int(inbound_qty or 0)
         except Exception:
             return jsonify({"msg": "Invalid inbound_quantity"}), 400
         if inbound_qty <= 0:
@@ -413,7 +417,7 @@ def inbound_stock():
         return jsonify({"msg": "Invalid purchase_price", "field": "purchase_price"}), 400
 
     try:
-        qty_info = compute_initial_stocks(data.get("inbound_quantity"), pack_amount, retail_amount if retail_enabled else None)
+        qty_info = compute_initial_stocks(inbound_qty, pack_amount, retail_amount if retail_enabled else None)
     except ValidationError as e:
         return jsonify({"msg": e.message, "field": e.field}), 400
 
@@ -580,12 +584,14 @@ def update_inventory():
     if drug_id is None or new_stock is None or not remark:
         return jsonify({"msg": "Missing required fields"}), 400
 
-    if isinstance(new_stock, bool):
+    if isinstance(new_stock, bool) or (isinstance(new_stock, float) and not new_stock.is_integer()):
         return jsonify({"msg": "Invalid stock", "field": "new_stock"}), 400
     try:
         new_stock = int(new_stock)
     except (TypeError, ValueError):
         return jsonify({"msg": "Invalid stock", "field": "new_stock"}), 400
+    if new_stock > _MAX_STOCK_VALUE:
+        return jsonify({"msg": "Stock exceeds maximum", "field": "new_stock"}), 400
     if new_stock < 0:
         return jsonify({"msg": "Stock cannot be negative", "field": "new_stock"}), 400
 
