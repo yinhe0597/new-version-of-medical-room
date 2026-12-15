@@ -1062,7 +1062,7 @@ def get_drugs():
 
     query = Drug.query.order_by(*nulls_last_asc(Drug.storage_location))
     if keyword:
-        query = query.filter(Drug.name.contains(keyword))
+        query = query.filter(Drug.name.contains(keyword, autoescape=True))
 
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
 

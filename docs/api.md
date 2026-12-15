@@ -72,6 +72,9 @@
 - `POST /nurse/visits/<visit_id>/execute` 的 `payment_method` 可取 `cash`、`card` 或 `other`。对象中省略此字段时仍默认现金。空数组、布尔值、null 均不能替代请求对象。
 - `POST /nurse/visits/<visit_id>/revoke` 的 `reason` 必须是非空字符串。成功撤销后保留支付记录并将状态标记为 `revoked`。
 
+### 入库药名联想
+- `GET /nurse/drug-names/search` 用 `keyword` 按字面检索基础名或药名，优先返回基础名，去重后最多 20 条。
+
 ### 追加项目检索
 - 路径：`GET /nurse/services/search`
 - 可选参数 `keyword` 按名称或规格进行字面包含匹配，仅返回启用的诊疗项目和耗材，最多 50 条。
@@ -91,6 +94,9 @@
 - 响应：`{ "data": [{ "id": number, "name": string, "type": number, "specification": string, "unit": string, "price": number, "stock": number, "has_scattered": boolean, "scattered_price": number|null, "conversion_rate": number|null, "batch_no": string|null, "inbound_at": string|null }] }`
 
 ## 管理端
+
+### 药品目录
+- `GET /admin/drugs` 用 `keyword` 按药名字面包含匹配并分页。管理员、护士及财务共用此接口。
 
 ### 药品导入模板
 - 路径：`GET /admin/drugs/template`

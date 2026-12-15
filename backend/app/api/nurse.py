@@ -204,7 +204,10 @@ def search_drug_names():
     keyword = (request.args.get("keyword") or "").strip()
     query = db.session.query(Drug.base_name, Drug.name).filter(Drug.type.in_([1, 3]))
     if keyword:
-        query = query.filter(or_(Drug.base_name.contains(keyword), Drug.name.contains(keyword)))
+        query = query.filter(or_(
+            Drug.base_name.contains(keyword, autoescape=True),
+            Drug.name.contains(keyword, autoescape=True),
+        ))
     rows = query.limit(50).all()
     names = []
     seen = set()
