@@ -227,15 +227,17 @@ const printRef = ref(null)
 const revisions = ref([])
 const revisionsLoading = ref(false)
 
-const loadRevisions = async (visitId) => {
+let reviewRequest = 0
+const loadRevisions = async (visitId, requestId) => {
   revisionsLoading.value = true
   try {
     const res = await request.get(`/doctor/visits/${visitId}/revisions`)
+    if (requestId !== reviewRequest || !dialogVisible.value) return
     revisions.value = res.data.data || res.data || []
   } catch (e) {
-    revisions.value = []
+    if (requestId === reviewRequest) revisions.value = []
   } finally {
-    revisionsLoading.value = false
+    if (requestId === reviewRequest) revisionsLoading.value = false
   }
 }
 
@@ -318,18 +320,23 @@ const getStatusText = (status) => {
 
 
 const openCaseReview = async (visitId) => {
+  const requestId = ++reviewRequest
+  visitDetail.value = null
+  revisionsLoading.value = false
   dialogVisible.value = true
   detailLoading.value = true
   revisions.value = []
   try {
     const res = await request.get(`/doctor/visits/${visitId}`)
+    if (requestId !== reviewRequest || !dialogVisible.value) return
     visitDetail.value = res.data
-    loadRevisions(visitId)
+    loadRevisions(visitId, requestId)
   } catch (error) {
+    if (requestId !== reviewRequest || !dialogVisible.value) return
     ElMessage.error('获取详情失败')
     dialogVisible.value = false
   } finally {
-    detailLoading.value = false
+    if (requestId === reviewRequest) detailLoading.value = false
   }
 }
 
@@ -361,17 +368,13 @@ const exportCaseReviewPdf = async () => {
   }
 }
 
+let supplementRequest = 0
 const openSupplementDialog = async (row) => {
-  supplementVisitId.value = row.id
-  supplementForm.value = {
-    chief_complaint: '',
-    present_illness: '',
-    past_history: '',
-    physical_exam: '',
-    doctor_advice: ''
-  }
+  const requestId = ++supplementRequest
   try {
     const res = await request.get(`/doctor/visits/${row.id}`)
+    if (requestId !== supplementRequest) return
+    supplementVisitId.value = row.id
     const detail = res.data || {}
     supplementForm.value.chief_complaint = detail.chief_complaint || ''
     supplementForm.value.present_illness = detail.present_illness || ''
@@ -379,6 +382,7 @@ const openSupplementDialog = async (row) => {
     supplementForm.value.physical_exam = detail.physical_exam || ''
     supplementForm.value.doctor_advice = detail.doctor_advice || ''
   } catch (error) {
+    if (requestId !== supplementRequest) return
     ElMessage.error(error.msg || '获取就诊详情失败')
     return
   }

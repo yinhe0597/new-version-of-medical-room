@@ -83,6 +83,9 @@ Read the following before production deployment:
 
 Use an HTTPS reverse proxy, protected database migration entry points, backup/restore drills, and startup preflight checks. Never commit real `.env` files, secrets, databases, or backups.
 
+## 🆕 Recent changes
+
+- Editing and reviewing medical records now use only the most recently selected visit. [Details](docs/开发日志-2026-12-15-分批修复.md)
 ## 🔭 Roadmap
 
 Future releases will gradually introduce a **Consultation Data Dashboard**. With privacy protection, automatic personal-data masking, and role-based access, planned capabilities include:
