@@ -585,19 +585,20 @@ const handleExecute = async () => {
 }
 
 const printReceipt = async () => {
+  if (!showReceipt.value || !receiptData.value) return
+  const printArea = document.getElementById('receipt-print-area')
+  if (!printArea) return
+  if (!printElement(printArea, { title: '收费凭证', styles: RECEIPT_PRINT_STYLES })) {
+    ElMessage.warning('请允许弹出窗口以完成打印')
+    return
+  }
+  showReceipt.value = false
   try {
     await request.put(`/nurse/payments/${receiptData.value.payment_id}/print`)
-    const printArea = document.getElementById('receipt-print-area')
-    if (!printArea) return
-    if (!printElement(printArea, { title: '收费凭证', styles: RECEIPT_PRINT_STYLES })) {
-      ElMessage.warning('请允许弹出窗口以完成打印')
-      return
-    }
-    showReceipt.value = false
-    router.push('/nurse/pending')
   } catch (error) {
-    console.error(error)
+    ElMessage.warning(error.msg || '已打开打印窗口，但未能记录打印状态')
   }
+  router.push('/nurse/pending')
 }
 
 const goBack = () => {

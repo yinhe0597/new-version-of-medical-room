@@ -199,7 +199,7 @@
       </div>
       <template #footer>
         <el-button @click="showReceipt = false">关闭</el-button>
-        <el-button type="primary" @click="printReceipt">打印</el-button>
+        <el-button type="primary" :disabled="receiptLoading || !receiptVisit" @click="printReceipt">打印</el-button>
       </template>
     </el-dialog>
   </div>
@@ -318,12 +318,16 @@ const openDetail = (row) => {
   showDetail.value = true
 }
 
+let receiptRequest = 0
 const openReceipt = async (row) => {
+  const requestId = ++receiptRequest
+  receiptVisit.value = null
   receiptRow.value = row
   receiptLoading.value = true
   showReceipt.value = true
   try {
     const res = await request.get(`/nurse/visits/${row.visit_id}`)
+    if (requestId !== receiptRequest || !showReceipt.value) return
     if (res.data.receipt_snapshot) {
       // 优先使用执行时保存的小票快照（即使药品已删除也能正常显示）
       const s = res.data.receipt_snapshot
@@ -338,23 +342,16 @@ const openReceipt = async (row) => {
       receiptVisit.value = res.data
     }
   } catch (error) {
+    if (requestId !== receiptRequest || !showReceipt.value) return
     ElMessage.error(error.msg || '获取处方详情失败')
     showReceipt.value = false
   } finally {
-    receiptLoading.value = false
+    if (requestId === receiptRequest) receiptLoading.value = false
   }
 }
 
 const printReceipt = async () => {
-  const pid = receiptRow.value?.payment_id
-  if (pid) {
-    try {
-      await request.put(`/nurse/payments/${pid}/print`)
-    } catch (error) {
-      console.error(error)
-      ElMessage.warning(error.msg || '标记打印状态失败，但将继续打印')
-    }
-  }
+  if (!showReceipt.value || receiptLoading.value || !receiptVisit.value) return
   const printArea = document.getElementById('receipt-print-area')
   if (!printArea) return
   if (!printElement(printArea, { title: '收费凭证', styles: RECEIPT_PRINT_STYLES })) {
@@ -362,6 +359,15 @@ const printReceipt = async () => {
     return
   }
   showReceipt.value = false
+  const pid = receiptRow.value?.payment_id
+  if (pid) {
+    try {
+      await request.put(`/nurse/payments/${pid}/print`)
+    } catch (error) {
+      console.error(error)
+      ElMessage.warning(error.msg || '已打开打印窗口，但未能记录打印状态')
+    }
+  }
 }
 
 const getPaymentMethodText = (val) => {

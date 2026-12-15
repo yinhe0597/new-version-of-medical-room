@@ -85,6 +85,7 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- Receipt previews ignore late responses. Blocked print windows no longer set the printed flag. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Catalog searches and inbound name suggestions now match literal drug names. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Malformed payment and reversal requests now return HTTP 400 without changing charges or stock. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Prescription and add-on searches match literal percent signs and underscores in names and specifications. [Details](docs/开发日志-2026-12-15-分批修复.md)
