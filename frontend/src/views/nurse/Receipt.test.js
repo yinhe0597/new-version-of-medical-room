@@ -66,3 +66,21 @@ it('marks the checkout receipt only after the popup opens', async () => {
   await checkout.printReceipt()
   expect(request.put).toHaveBeenCalledExactlyOnceWith('/nurse/payments/11/print')
 })
+
+it('does not finish loading or replace results when an older patient search resolves', async () => {
+  const old = Promise.withResolvers()
+  const current = Promise.withResolvers()
+  request.get.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+  const pending = history.fetchHistory()
+  history.searchName.value = 'B'
+  const latest = history.fetchHistory()
+  old.resolve({ data: [{ visit_id: 1 }], meta: { total: 10 } })
+  await pending
+  expect(history.loading.value).toBe(true)
+  expect(history.historyList.value).toEqual([])
+  current.resolve({ data: [{ visit_id: 2 }], meta: { total: 1 } })
+  await latest
+  expect(history.historyList.value).toEqual([{ visit_id: 2 }])
+  expect(history.total.value).toBe(1)
+  expect(history.loading.value).toBe(false)
+})

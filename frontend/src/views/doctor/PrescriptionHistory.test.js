@@ -51,3 +51,15 @@ it('does not mix revisions from a closed visit with the current review', async (
   await old.promise
   expect(page.revisions.value).toEqual(['B'])
 })
+
+it('keeps the latest date filter results when an older page arrives late', async () => {
+  const old = Promise.withResolvers()
+  request.get.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ data: [{ id: 2 }], meta: { total: 1 } })
+  const pending = page.fetchHistory()
+  page.startDate.value = '2026-07-10'
+  await page.fetchHistory()
+  old.resolve({ data: [{ id: 1 }], meta: { total: 50 } })
+  await pending
+  expect(page.historyList.value).toEqual([{ id: 2 }])
+  expect(page.total.value).toBe(1)
+})

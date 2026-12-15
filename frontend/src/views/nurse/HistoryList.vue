@@ -268,7 +268,9 @@ const fetchStaffList = async () => {
   }
 }
 
+let historyRequest = 0
 const fetchHistory = async () => {
+  const requestId = ++historyRequest
   loading.value = true
   try {
     const params = {
@@ -288,12 +290,14 @@ const fetchHistory = async () => {
       params.status = filterStatus.value
     }
     const res = await request.get('/nurse/my-history', { params })
+    if (requestId !== historyRequest) return
     historyList.value = res.data || []
     total.value = res.meta ? res.meta.total : 0
   } catch (error) {
+    if (requestId !== historyRequest) return
     ElMessage.error(error.msg || '获取历史记录失败')
   } finally {
-    loading.value = false
+    if (requestId === historyRequest) loading.value = false
   }
 }
 

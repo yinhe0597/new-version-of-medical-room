@@ -272,7 +272,9 @@ const suppTemplateList = ref([])
 const suppTemplateKeyword = ref('')
 const suppTemplateFieldKey = ref('')
 
+let historyRequest = 0
 const fetchHistory = async () => {
+  const requestId = ++historyRequest
   loading.value = true
   try {
     const res = await request.get('/doctor/visits/history', {
@@ -282,12 +284,14 @@ const fetchHistory = async () => {
         start_date: startDate.value
       }
     })
+    if (requestId !== historyRequest) return
     historyList.value = res.data
     total.value = res.meta.total
   } catch (error) {
+    if (requestId !== historyRequest) return
     console.error(error)
   } finally {
-    loading.value = false
+    if (requestId === historyRequest) loading.value = false
   }
 }
 
