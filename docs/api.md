@@ -66,6 +66,7 @@
 ## 护士端
 
 ### 处方历史
+- 可选的 `date_from` 与 `date_to` 可以指定同一天，区间倒置时返回 HTTP 400。
 - `GET /nurse/my-history` 的 `search_name` 按患者姓名做字面包含匹配。
 - `payment_amount` 和 `payment_original_amount` 保留数字 0。没有支付记录或对应金额缺失时，该字段为 null。
 
@@ -98,6 +99,9 @@
 - 响应：`{ "data": [{ "id": number, "name": string, "type": number, "specification": string, "unit": string, "price": number, "stock": number, "has_scattered": boolean, "scattered_price": number|null, "conversion_rate": number|null, "batch_no": string|null, "inbound_at": string|null }] }`
 
 ## 管理端
+
+### 操作日志
+- `GET /admin/operation-logs` 用 `start_date`、`end_date` 筛选日志，可指定同一天，区间倒置时返回 HTTP 400。
 
 ### 药品目录
 - `GET /admin/drugs` 用 `keyword` 按药名字面包含匹配并分页。管理员、护士及财务共用此接口。

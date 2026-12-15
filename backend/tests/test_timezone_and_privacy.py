@@ -409,6 +409,20 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
                 self.assertEqual(result.status_code, 200)
                 self.assertEqual(result.get_json()["meta"]["total"], count)
 
+    def test_nurse_history_rejects_reversed_dates(self):
+        result = self.client.get(
+            "/api/nurse/my-history", headers=self.nurse_headers,
+            query_string={"date_from": "2026-07-11", "date_to": "2026-07-10"},
+        )
+        self.assertEqual(result.status_code, 400)
+
+    def test_operation_log_rejects_reversed_dates(self):
+        result = self.client.get(
+            "/api/admin/operation-logs", headers=self.admin_headers,
+            query_string={"start_date": "2026-07-11", "end_date": "2026-07-10"},
+        )
+        self.assertEqual(result.status_code, 400)
+
     def test_single_character_patient_name_is_masked(self):
         self.assertEqual(_mask_patient_name("王", True), "*")
 

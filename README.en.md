@@ -85,6 +85,7 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- Nurse history and admin logs now reject reversed date ranges. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Nurse history preserves zero payments and treats patient name filters as literal text. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Receipt previews ignore late responses. Blocked print windows no longer set the printed flag. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Catalog searches and inbound name suggestions now match literal drug names. [Details](docs/开发日志-2026-12-15-分批修复.md)

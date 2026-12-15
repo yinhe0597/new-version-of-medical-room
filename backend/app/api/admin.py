@@ -2765,6 +2765,8 @@ def get_operation_logs():
     if end_date:
         try:
             end_dt = parse_local_datetime(end_date, is_end=True)
+            if start_date and start_dt >= end_dt:
+                return jsonify({"msg": "Invalid date range"}), 400
             query = query.filter(OperationLog.timestamp < end_dt)
         except ValueError:
             return jsonify({"msg": "Invalid end_date"}), 400

@@ -2157,6 +2157,8 @@ def get_my_history():
     if date_to:
         try:
             dt_to = parse_local_datetime(date_to, is_end=True)
+            if date_from and dt_from >= dt_to:
+                return jsonify({"msg": "Invalid date range"}), 400
             query = query.filter(Visit.timestamp < dt_to)
         except ValueError:
             return jsonify({"msg": "Invalid date_to"}), 400
