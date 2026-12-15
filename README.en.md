@@ -85,6 +85,7 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- Changing or clearing a drug search resets both catalog views to page one and discards outdated responses. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Doctor and nurse history lists now ignore outdated search responses. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Nurse history and admin logs now reject reversed date ranges. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Nurse history preserves zero payments and treats patient name filters as literal text. [Details](docs/开发日志-2026-12-15-分批修复.md)

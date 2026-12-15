@@ -117,6 +117,7 @@
           background
           layout="prev, pager, next"
           :total="total"
+          :current-page="page"
           :page-size="pageSize"
           @current-change="handlePageChange"
         />
@@ -429,7 +430,14 @@ watch(
   }
 )
 
+let lastKeyword = ''
+let drugRequest = 0
 const fetchDrugs = async () => {
+  const requestId = ++drugRequest
+  if (keyword.value !== lastKeyword) {
+    lastKeyword = keyword.value
+    page.value = 1
+  }
   loading.value = true
   try {
     const res = await request.get('/admin/drugs', {
@@ -439,13 +447,15 @@ const fetchDrugs = async () => {
         keyword: keyword.value
       }
     })
+    if (requestId !== drugRequest) return
     drugList.value = res.data || []
     total.value = res.meta ? res.meta.total : 0
   } catch (error) {
+    if (requestId !== drugRequest) return
     console.error('Fetch drugs failed:', error)
     ElMessage.error(error.msg || '获取列表失败')
   } finally {
-    loading.value = false
+    if (requestId === drugRequest) loading.value = false
   }
 }
 
