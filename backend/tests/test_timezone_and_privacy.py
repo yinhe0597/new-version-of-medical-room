@@ -194,6 +194,28 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
             datetime(2026, 7, 10, 16, 0),
         )
 
+    def test_iso_end_preserves_input_precision_and_offset(self):
+        for text, expected in (
+            ("20260710", datetime(2026, 7, 10, 16)),
+            ("2026-07-10T23:59+08:00", datetime(2026, 7, 10, 16)),
+            ("2026-07-10T15:59:59Z", datetime(2026, 7, 10, 16)),
+            ("2026-07-10T15:59:59.999Z", datetime(2026, 7, 10, 16)),
+            ("2026-07-10T15:59:59.123456Z", datetime(2026, 7, 10, 15, 59, 59, 123457)),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(parse_local_datetime(text, is_end=True), expected)
+
+    def test_whitespace_date_filters_are_rejected_but_empty_is_optional(self):
+        for url, field, headers in (
+            ("/api/doctor/visits/history", "start_date", self.doctor_headers),
+            ("/api/nurse/my-history", "date_to", self.nurse_headers),
+            ("/api/nurse/drugs", "inbound_start", self.nurse_headers),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(self.client.get(url, headers=headers, query_string={field: ""}).status_code, 200)
+                response = self.client.get(url, headers=headers, query_string={field: "  "})
+                self.assertEqual(response.status_code, 400)
+
     def test_doctor_history_filter_uses_local_midnight(self):
         previous_day = Visit(
             patient_id=self.patient.id,

@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime, time, timedelta, timezone
 
 try:
@@ -51,6 +52,24 @@ def format_local_datetime(value, fmt="%Y-%m-%d %H:%M"):
     return utc_naive_to_local(value).strftime(fmt)
 
 
+def _iso_resolution(text):
+    """Recover the precision discarded by datetime.fromisoformat."""
+    # Strip the calendar or ISO week date before examining the clock and offset.
+    suffix = re.sub(r"^\d{4}-?(?:\d{2}-?\d{2}|W\d{2}(?:-?\d)?)", "", text)
+    if not suffix:
+        return timedelta(days=1)
+    clock = re.split(r"[Z+-]", suffix[1:], maxsplit=1)[0]
+    whole, _, fraction = clock.replace(",", ".").partition(".")
+    if fraction:
+        return timedelta(microseconds=10 ** max(0, 6 - len(fraction)))
+    digits = len(whole.replace(":", ""))
+    if digits == 2:
+        return timedelta(hours=1)
+    if digits == 4:
+        return timedelta(minutes=1)
+    return timedelta(seconds=1)
+
+
 def parse_local_datetime(value, is_end=False):
     """Parse a local API value into naive UTC.
 
@@ -71,7 +90,7 @@ def parse_local_datetime(value, is_end=False):
     else:
         text = str(value).strip()
         if not text:
-            return None
+            raise ValueError("Invalid date format")
         formats = (
             ("%Y-%m-%d %H:%M:%S", timedelta(seconds=1)),
             ("%Y-%m-%dT%H:%M:%S", timedelta(seconds=1)),
@@ -91,7 +110,8 @@ def parse_local_datetime(value, is_end=False):
                 parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
             except ValueError as exc:
                 raise ValueError("Invalid date format") from exc
-            resolution = timedelta(microseconds=1)
+            if is_end:
+                resolution = _iso_resolution(text)
 
     try:
         if is_end:
