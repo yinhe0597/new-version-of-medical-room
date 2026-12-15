@@ -456,6 +456,40 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         item = db.session.get(PrescriptionItem, item_id)
         self.assertEqual(item.quantity, 2)
 
+    def _nurse_headers(self):
+        from flask_jwt_extended import create_access_token
+
+        token = create_access_token(identity=str(self.nurse.id), additional_claims={"ver": self.nurse.token_version})
+        return self._auth_headers(token)
+
+    def test_execute_rejects_non_object_and_non_string_method_without_charging(self):
+        headers = self._nurse_headers()
+        for payload in ([], False, {"payment_method": ["cash"]}):
+            with self.subTest(payload=payload):
+                visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
+                stock = self.drug.stock
+                response = self.client.post(f"/api/nurse/visits/{visit_id}/execute", headers=headers, json=payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(db.session.get(Visit, visit_id).status, VISIT_STATUS_NURSE_VERIFIED)
+                self.assertIsNone(Payment.query.filter_by(visit_id=visit_id).first())
+                self.assertEqual(self.drug.stock, stock)
+                self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit_id).count(), 0)
+
+    def test_revoke_rejects_non_string_reason_without_restocking(self):
+        headers = self._nurse_headers()
+        visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
+        url = f"/api/nurse/visits/{visit_id}"
+        self.assertEqual(self.client.post(url + "/execute", headers=headers, json={"payment_method": "cash"}).status_code, 200)
+        stock = self.drug.stock
+        for payload in ({"reason": 42}, ["reason"]):
+            with self.subTest(payload=payload):
+                result = self.client.post(url + "/revoke", headers=headers, json=payload)
+                self.assertEqual(result.status_code, 400)
+                self.assertEqual(db.session.get(Visit, visit_id).status, VISIT_STATUS_COMPLETED)
+                self.assertNotEqual(Payment.query.filter_by(visit_id=visit_id).one().status, "revoked")
+                self.assertEqual(self.drug.stock, stock)
+                self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit_id).count(), 1)
+
     def test_execute_rejects_invalid_payment_values(self):
         visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED)
         token = self._login("nurse1", "123456")

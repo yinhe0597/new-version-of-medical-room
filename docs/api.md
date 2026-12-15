@@ -65,6 +65,13 @@
 
 ## 护士端
 
+### 执行收费与撤销交易
+
+两项操作均接收 JSON 对象。以下格式错误返回 HTTP 400，不改变支付和库存。
+
+- `POST /nurse/visits/<visit_id>/execute` 的 `payment_method` 可取 `cash`、`card` 或 `other`。对象中省略此字段时仍默认现金。空数组、布尔值、null 均不能替代请求对象。
+- `POST /nurse/visits/<visit_id>/revoke` 的 `reason` 必须是非空字符串。成功撤销后保留支付记录并将状态标记为 `revoked`。
+
 ### 追加项目检索
 - 路径：`GET /nurse/services/search`
 - 可选参数 `keyword` 按名称或规格进行字面包含匹配，仅返回启用的诊疗项目和耗材，最多 50 条。

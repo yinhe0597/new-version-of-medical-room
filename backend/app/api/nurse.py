@@ -1762,7 +1762,9 @@ def execute_visit(visit_id):
     items = list(visit.items or [])
     lock_stock_rows(items)
 
-    data = request.get_json() or {}
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({"msg": "收费请求必须为 JSON 对象"}), 400
     payment_method = data.get('payment_method', 'cash')
     employee_discount = data.get('employee_discount', False)
     actual_amount = data.get('actual_amount')  # 向后兼容旧版单一实收金额
@@ -1782,7 +1784,7 @@ def execute_visit(visit_id):
     except ValueError as exc:
         return jsonify({"msg": "处方金额不合法，无法收费", "field": str(exc)}), 400
 
-    if payment_method not in _ALLOWED_PAYMENT_METHODS:
+    if not isinstance(payment_method, str) or payment_method not in _ALLOWED_PAYMENT_METHODS:
         return jsonify({"msg": "Invalid payment_method", "field": "payment_method"}), 400
     if not isinstance(employee_discount, bool):
         return jsonify({"msg": "Invalid employee_discount", "field": "employee_discount"}), 400
@@ -2226,7 +2228,7 @@ def revoke_visit(visit_id):
     """
     撤销已完成的交易：
     1. 还原库存（因为实际未发药）
-    2. 删除 Payment 记录
+    2. 保留 Payment 记录并标记为已撤销
     3. 标记 Visit 状态为 revoked（已撤销），保留审核痕迹
     4. 记录审计信息
     """
@@ -2247,10 +2249,11 @@ def revoke_visit(visit_id):
         return jsonify({"msg": "只有经手护士才能撤销该交易"}), 403
 
     # 校验撤销原因
-    data = request.get_json() or {}
-    reason = (data.get("reason") or "").strip()
-    if not reason:
+    data = request.get_json()
+    reason = data.get("reason") if isinstance(data, dict) else None
+    if not isinstance(reason, str) or not reason.strip():
         return jsonify({"msg": "请提供撤销原因"}), 400
+    reason = reason.strip()
 
     try:
         # 1. 还原库存
