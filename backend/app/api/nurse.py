@@ -2032,23 +2032,27 @@ def list_drugs():
         query = query.filter(or_(Drug.has_scattered.is_(False), Drug.has_scattered.is_(None)))
     if keyword:
         query = query.filter(
-            (Drug.name.contains(keyword)) |
-            (Drug.specification.contains(keyword))
+            (Drug.name.contains(keyword, autoescape=True)) |
+            (Drug.specification.contains(keyword, autoescape=True))
         )
     if name:
-        query = query.filter(Drug.name.contains(name))
+        query = query.filter(Drug.name.contains(name, autoescape=True))
     if specification:
-        query = query.filter(Drug.specification.contains(specification))
+        query = query.filter(Drug.specification.contains(specification, autoescape=True))
     if batch_no:
-        query = query.filter(Drug.batch_no.contains(batch_no))
+        query = query.filter(Drug.batch_no.contains(batch_no, autoescape=True))
     if inbound_start:
         try:
-            query = query.filter(Drug.inbound_at >= parse_local_datetime(inbound_start))
+            start_dt = parse_local_datetime(inbound_start)
+            query = query.filter(Drug.inbound_at >= start_dt)
         except ValueError:
             return jsonify({"msg": "Invalid inbound_start"}), 400
     if inbound_end:
         try:
-            query = query.filter(Drug.inbound_at < parse_local_datetime(inbound_end, is_end=True))
+            end_dt = parse_local_datetime(inbound_end, is_end=True)
+            if inbound_start and start_dt >= end_dt:
+                return jsonify({"msg": "入库开始时间不能晚于结束时间"}), 400
+            query = query.filter(Drug.inbound_at < end_dt)
         except ValueError:
             return jsonify({"msg": "Invalid inbound_end"}), 400
 

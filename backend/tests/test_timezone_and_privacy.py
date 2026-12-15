@@ -337,6 +337,24 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
         row = next(item for item in response.get_json()["data"] if item["id"] == drug_id)
         self.assertEqual(row["inbound_at"], "2026-07-10 09:15")
 
+    def test_inventory_filters_match_literal_percent_and_underscore(self):
+        self.drug.name, self.drug.specification, self.drug.batch_no = "5%溶液", "5%/瓶", "A_1"
+        db.session.add(Drug(name="50%溶液", type=1, specification="50%/瓶", unit="瓶",
+                            batch_no="AB1", price=10, stock=5))
+        db.session.commit()
+        for field, term in (("keyword", "5%"), ("name", "5%"), ("specification", "5%/瓶"), ("batch_no", "A_1")):
+            with self.subTest(field=field):
+                result = self.client.get("/api/nurse/drugs", headers=self.nurse_headers, query_string={field: term})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual([row["id"] for row in result.get_json()["data"]], [self.drug.id])
+
+    def test_inventory_rejects_reversed_inbound_range(self):
+        response = self.client.get(
+            "/api/nurse/drugs", headers=self.nurse_headers,
+            query_string={"inbound_start": "2026-07-11", "inbound_end": "2026-07-10"},
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_single_character_patient_name_is_masked(self):
         self.assertEqual(_mask_patient_name("王", True), "*")
 
