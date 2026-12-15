@@ -85,6 +85,7 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- Prescription and add-on searches match literal percent signs and underscores in names and specifications. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Inventory searches treat % and _ literally and reject reversed inbound date ranges. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - ISO end times include the full specified unit. Whitespace-only date filters return HTTP 400. [Details](docs/开发日志-2026-12-15-分批修复.md)
 - Editing and reviewing medical records now use only the most recently selected visit. [Details](docs/开发日志-2026-12-15-分批修复.md)

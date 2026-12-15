@@ -355,6 +355,22 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_doctor_search_matches_literal_drug_concentration(self):
+        self.drug.name = "5%溶液"
+        db.session.add(Drug(name="50%溶液", type=1, specification="50%/瓶", unit="瓶", price=10, stock=5))
+        db.session.commit()
+        result = self.client.get("/api/doctor/drugs/search", headers=self.doctor_headers, query_string={"keyword": "5%"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual([row["id"] for row in result.get_json()["data"]], [self.drug.id])
+
+    def test_nurse_service_search_matches_literal_specification(self):
+        item = Drug(name="耗材", type=3, specification="5%/片", unit="片", price=1, stock=2)
+        db.session.add_all([item, Drug(name="耗材", type=3, specification="50%/片", unit="片", price=1, stock=3)])
+        db.session.commit()
+        result = self.client.get("/api/nurse/services/search", headers=self.nurse_headers, query_string={"keyword": "5%"})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual([row["id"] for row in result.get_json()["data"]], [item.id])
+
     def test_single_character_patient_name_is_masked(self):
         self.assertEqual(_mask_patient_name("王", True), "*")
 

@@ -485,8 +485,8 @@ def search_drugs():
     query = Drug.query.filter_by(status=1)
     if keyword:
         query = query.filter(
-            (Drug.name.contains(keyword)) |
-            (Drug.specification.contains(keyword))
+            (Drug.name.contains(keyword, autoescape=True)) |
+            (Drug.specification.contains(keyword, autoescape=True))
         )
 
     query = query.order_by(*nulls_last_asc(Drug.storage_location))

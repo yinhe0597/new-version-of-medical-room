@@ -36,6 +36,7 @@
 
 ### 药品/项目搜索
 - 路径：`GET /doctor/drugs/search`
+- 浓度和规格按字面包含匹配，百分号和下划线没有通配功能。
 - 参数：
   - `keyword`（可选）：匹配 `name/specification`
 - 响应：`{ "data": [{ "id": number, "name": string, "type": number, "specification": string, "unit": string, "price": number, "has_scattered": boolean, "scattered_price": number|null, "conversion_rate": number|null, "stock": number }] }`
@@ -63,6 +64,10 @@
   - `data.items[]` 包含 `drug_id/drug_type/drug_name/specification/usage/dosage/frequency/timing/days/quantity/price_at_visit/amount/is_scattered`
 
 ## 护士端
+
+### 追加项目检索
+- 路径：`GET /nurse/services/search`
+- 可选参数 `keyword` 按名称或规格进行字面包含匹配，仅返回启用的诊疗项目和耗材，最多 50 条。
 
 ### 药品列表（库存盘点）
 - 路径：`GET /nurse/drugs`

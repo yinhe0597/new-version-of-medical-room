@@ -1731,7 +1731,7 @@ def search_services():
     keyword = (request.args.get('keyword') or "").strip()
     query = Drug.query.filter(Drug.type.in_([2, 3]), Drug.status == 1)
     if keyword:
-        query = query.filter(or_(Drug.name.contains(keyword), Drug.specification.contains(keyword)))
+        query = query.filter(or_(Drug.name.contains(keyword, autoescape=True), Drug.specification.contains(keyword, autoescape=True)))
     services = query.limit(50).all()
 
     data = []
