@@ -388,6 +388,27 @@ class TimezoneAndPrivacyTestCase(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.get_json()["data"], ["药品_A"])
 
+    def test_history_retains_zero_payment_and_original_amount(self):
+        payment = Payment.query.filter_by(visit_id=self.visit.id).one()
+        payment.amount = 0
+        payment.original_amount = 0
+        db.session.commit()
+        result = self.client.get("/api/nurse/my-history", headers=self.nurse_headers)
+        self.assertEqual(result.status_code, 200)
+        row = next(item for item in result.get_json()["data"] if item["visit_id"] == self.visit.id)
+        self.assertEqual(row["payment_amount"], 0)
+        self.assertEqual(row["payment_original_amount"], 0)
+
+    def test_history_patient_name_is_a_literal_substring(self):
+        self.patient.name = "学生_A"
+        db.session.commit()
+        for term, count in (("_A", 1), ("%", 0)):
+            with self.subTest(term=term):
+                result = self.client.get("/api/nurse/my-history", headers=self.nurse_headers,
+                                         query_string={"search_name": term})
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.get_json()["meta"]["total"], count)
+
     def test_single_character_patient_name_is_masked(self):
         self.assertEqual(_mask_patient_name("王", True), "*")
 

@@ -65,6 +65,10 @@
 
 ## 护士端
 
+### 处方历史
+- `GET /nurse/my-history` 的 `search_name` 按患者姓名做字面包含匹配。
+- `payment_amount` 和 `payment_original_amount` 保留数字 0。没有支付记录或对应金额缺失时，该字段为 null。
+
 ### 执行收费与撤销交易
 
 两项操作均接收 JSON 对象。以下格式错误返回 HTTP 400，不改变支付和库存。

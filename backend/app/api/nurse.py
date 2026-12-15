@@ -2163,7 +2163,7 @@ def get_my_history():
 
     # 患者姓名搜索（服务器端）
     if search_name:
-        query = query.join(Visit.patient).filter(Patient.name.contains(search_name))
+        query = query.join(Visit.patient).filter(Patient.name.contains(search_name, autoescape=True))
 
     # 状态筛选（服务器端）
     if status:
@@ -2188,8 +2188,8 @@ def get_my_history():
             "status": visit.status,
             "payment_method": payment.payment_method if payment else None,
             "payment_id": payment.id if payment else None,
-            "payment_amount": float(payment.amount) if payment and payment.amount else None,
-            "payment_original_amount": float(payment.original_amount) if payment and payment.original_amount else None,
+            "payment_amount": float(payment.amount) if payment and payment.amount is not None else None,
+            "payment_original_amount": float(payment.original_amount) if payment and payment.original_amount is not None else None,
             "paid_at": _format_local_dt(payment.payment_date) if payment else None,
             "verified_at": _format_local_dt(visit.verified_at, "%Y-%m-%d %H:%M:%S") if visit.verified_at else None,
             "rejected_at": _format_local_dt(visit.rejected_at, "%Y-%m-%d %H:%M:%S") if visit.rejected_at else None,
