@@ -153,6 +153,9 @@
       </template>
 
       <template v-else-if="form.type === 3">
+        <el-checkbox v-model="form.nonbillable" @change="checked => form.price = checked ? 0 : null">
+          院内确认不计费（仅扣库存并核算成本）
+        </el-checkbox>
         <el-form-item label="规格" prop="specification">
           <el-input v-model="form.specification" placeholder="例如：100只/盒" />
         </el-form-item>
@@ -164,7 +167,7 @@
           </el-col>
           <el-col :xs="24" :sm="12" :lg="8">
             <el-form-item label="单价(元)" prop="price">
-              <el-input-number v-model="form.price" :min="0" :precision="2" :step="0.1" style="width: 100%" />
+              <el-input-number v-model="form.price" :disabled="form.nonbillable" :min="0" :precision="2" :step="0.1" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :xs="24" :sm="12" :lg="8">
@@ -244,6 +247,7 @@ const form = ref({
   min_sale_price: null,
   specification: '',
   unit: '',
+  nonbillable: false,
   price: null,
   expiry_date: null
 })
@@ -404,6 +408,7 @@ const resetForm = () => {
     min_sale_price: null,
     specification: '',
     unit: '',
+    nonbillable: false,
     price: null,
     expiry_date: null
   }
@@ -417,6 +422,8 @@ const submit = async () => {
     submitting.value = true
     try {
       const payload = { ...form.value, pack_specification: packSpecText.value }
+      if (payload.type === 3) payload.billable = !payload.nonbillable
+      delete payload.nonbillable
       const res = await request.post('/nurse/inbound', payload)
       ElMessage.success('入库成功')
       resetForm()

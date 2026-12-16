@@ -1252,6 +1252,9 @@ def update_drug(id):
     except (TypeError, ValueError) as exc:
         return jsonify({"msg": "价格、库存或类型参数不合法", "field": str(exc)}), 400
 
+    if ("billable" in data and data["billable"] is not drug.billable) or (
+            not drug.billable and (data.get("price", 0) != 0 or data.get("type", 3) != 3)):
+        return jsonify({"msg": "不可更改院内计费属性或给不计费耗材定价"}), 400
     if 'type' in data and data['type'] != drug.type:
         if PrescriptionItem.query.filter_by(drug_id=drug.id).first() is not None:
             return jsonify({"msg": "已有处方引用的药品不能修改类型"}), 400
@@ -1795,6 +1798,7 @@ def smart_inventory():
             Drug.price,
             Drug.purchase_price,
             Drug.variant_type,
+            Drug.billable,
             Drug.has_scattered,
             Drug.scattered_price,
             Drug.conversion_rate,
@@ -1821,6 +1825,7 @@ def smart_inventory():
                 Drug.unit == dup.unit,
                 Drug.batch_no == dup.batch_no,
                 Drug.expiry_date == dup.expiry_date,
+                Drug.billable == dup.billable,
                 Drug.price == dup.price,
                 Drug.purchase_price == dup.purchase_price,
                 Drug.variant_type == dup.variant_type,

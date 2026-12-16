@@ -113,13 +113,14 @@
           </el-table-column>
           <el-table-column label="改价" width="100">
             <template #default="scope">
-              <el-tag v-if="scope.row.modified_at" type="warning">已改价</el-tag>
+              <el-tag v-if="scope.row.billable === false">不计费</el-tag>
+                <el-tag v-else-if="scope.row.modified_at" type="warning">已改价</el-tag>
               <span v-else style="color: #909399">-</span>
             </template>
           </el-table-column>
           <el-table-column label="操作" width="120">
             <template #default="scope">
-              <el-button size="small" @click="openModifyDialog(scope.row)" :disabled="!canModify">
+              <el-button size="small" @click="openModifyDialog(scope.row)" :disabled="!canModify || scope.row.billable === false">
                 改价
               </el-button>
             </template>

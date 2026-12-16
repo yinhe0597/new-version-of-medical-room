@@ -483,3 +483,24 @@ class DispensingTests(unittest.TestCase):
         self.order((supply, 1, False), status=400)
         self.step(vid, "revoke", reason="取消")
         self.assertEqual(supply.stock, 2)
+
+    def test_nonbillable_supply_tracks_cost_without_charging(self):
+        payload = dict(type=3, name="模拟院内耗材", specification="小号", batch_no="NB1", unit="个",
+                       purchase_price=0.5, price=0, inbound_quantity=5, expiry_date=self.payload["expiry_date"])
+        self.post("nurse/inbound", payload, 400)
+        self.post("nurse/inbound", dict(payload, billable=False, price=1), 400)
+        key = self.post("nurse/inbound", dict(payload, billable=False), 201)["drug_id"]
+        supply = db.session.get(Drug, key)
+        vid = self.order((supply, 2, False))
+        self.step(vid, "verify")
+        self.step(vid, "service-items", 201, drug_id=key, quantity=1)
+        visit = db.session.get(Visit, vid)
+        self.assertEqual(sum(x.purchase_cost for x in visit.items), 1.5)
+        for path, role, data in [(f"admin/drugs/{key}", "admin", dict(price=1)),
+                                 (f"nurse/visits/{vid}/items/{visit.items.first().id}/modify",
+                                  "nurse", dict(new_price=1, modify_reason="测试"))]:
+            response = self.client.put("/api/" + path, headers=self.headers[role], json=data)
+            self.assertEqual(response.status_code, 400, response.json)
+        result = self.step(vid, "execute")
+        self.assertEqual(result["amount"], visit.consultation_fee)
+        self.assertEqual(supply.stock, 2)

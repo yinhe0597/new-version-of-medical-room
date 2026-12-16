@@ -84,9 +84,12 @@ class Trial:
         price = 71 + index % 23
         pack_price = size * price
         loose_price = portion * price + 11
-        mat_price = 35 + index % 301
+        billable = material["是否可计费"] == "可计费"
+        if not billable:
+            self.stats["nonbillable"] += 1
+        mat_price = 35 + index % 301 if billable else 0
         fee = (index % 4) * 100
-        supply = dict(type=3, name=material["品名"], specification=material["规格型号"],
+        supply = dict(type=3, billable=billable, name=material["品名"], specification=material["规格型号"],
                       unit=material["包装单位"], batch_no=seq, price=mat_price / 100,
                       purchase_price=0.2, inbound_quantity=pieces, expiry_date=expiry)
         medicine = dict(type=1, name=drug["通用名"], pack_specification=spec, batch_no=seq,
@@ -164,7 +167,7 @@ class Trial:
         check(verified["status"], "nurse_verified", "verify")
         check(cents(verified["total_amount"]), fee + boxes * pack_price + portions * loose_price
               + mat_price * quantity + service_fee, "post-edit amount")
-        if index % 8 == 3:
+        if billable and index % 8 == 3:
             mid = next(row["item_id"] for row in verified["items"] if row["type"] == 3)
             mat_price -= 5
             self.api(path + f"/items/{mid}/modify", dict(new_price=mat_price / 100,
@@ -242,7 +245,7 @@ def run(folder, limit, report):
     drugs = [r for r in load_rows(folder, "drugs") if r["剂型"] in ("片剂", "胶囊剂", "颗粒剂")]
     rng.shuffle(drugs)
     drugs = list({row["通用名"]: row for row in drugs}.values())
-    materials = [r for r in load_rows(folder, "consumables") if r["是否可计费"] == "可计费"]
+    materials = [r for r in load_rows(folder, "consumables") if r["是否可计费"] in ("可计费", "不可计费")]
     rng.shuffle(materials)
     services = load_rows(folder, "services")
     if not 1 <= limit <= len(drugs):

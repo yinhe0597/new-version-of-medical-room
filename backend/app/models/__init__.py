@@ -93,6 +93,7 @@ class Patient(db.Model):
         return f'<Patient {self.name}>'
 
 class Drug(db.Model):
+    billable = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     version = db.Column(db.Integer, nullable=False, server_default="1", default=1)
     __mapper_args__ = {"version_id_col": version}
     id = db.Column(db.Integer, primary_key=True)

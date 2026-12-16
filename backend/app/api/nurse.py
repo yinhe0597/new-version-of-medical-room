@@ -236,6 +236,9 @@ def inbound_stock():
         item_type = int(data.get("type") or 1)
     except (TypeError, ValueError):
         return jsonify({"msg": "Invalid type"}), 400
+    billable = data.get("billable", True)
+    if type(billable) is not bool or (not billable and item_type != 3):
+        return jsonify({"msg": "仅耗材可登记为不可计费"}), 400
     if item_type not in (1, 2, 3):
         return jsonify({"msg": "Invalid type"}), 400
 
@@ -309,8 +312,8 @@ def inbound_stock():
             )
         except ValueError:
             return jsonify({"msg": "Invalid price"}), 400
-        if price_val <= 0:
-            return jsonify({"msg": "price must be > 0"}), 400
+        if (billable and price_val <= 0) or (not billable and price_val != 0):
+            return jsonify({"msg": "计费耗材单价必须大于零，不计费耗材单价必须为零"}), 400
         try:
             inbound_qty = int(inbound_qty or 0)
         except Exception:
@@ -353,6 +356,7 @@ def inbound_stock():
             batch_no=batch_no,
             inbound_at=now,
             variant_type="consumable",
+            billable=billable,
             purchase_price=purchase_price_val,
             expiry_date=expiry_val,
         )
@@ -1333,6 +1337,7 @@ def get_visit_detail(visit_id):
             "type": drug.type if drug else None,
             "specification": drug.specification if drug else "",
             "batch_no": drug.batch_no if drug else None,
+            "billable": drug.billable if drug else None,
             "sale_unit": "份" if drug and drug.variant_type == "retail" else (drug.unit if drug else ""),
             "conversion_rate": drug.conversion_rate if drug else 1,
             "usage": item.usage,
@@ -1519,6 +1524,8 @@ def modify_prescription_item(visit_id, item_id):
 
     data = request.get_json() or {}
 
+    if item.drug and not item.drug.billable:
+        return jsonify({"msg": "院内不计费耗材禁止改价"}), 400
     reason = (data.get("modify_reason") or "").strip()
     if not reason:
         return jsonify({"msg": "Missing modify_reason"}), 400
@@ -1844,6 +1851,7 @@ def search_services():
             "id": service.id,
             "name": service.name,
             "specification": service.specification,
+            "billable": service.billable,
             "price": service.price,
             "unit": service.unit,
             "type": service.type,
@@ -1974,6 +1982,9 @@ def execute_visit(visit_id):
         )
         final_amount = _parse_nonnegative_money(visit.total_amount or 0, "total_amount")
         for item in items:
+            if item.drug and not item.drug.billable and any((
+                    item.amount, item.new_amount, item.price_at_visit, item.new_price)):
+                return jsonify({"msg": "不计费耗材含收费金额，请退回复核"}), 400
             _parse_nonnegative_money(item.amount or 0, "item_amount")
             _parse_nonnegative_money(item.price_at_visit or 0, "item_price")
     except ValueError as exc:
