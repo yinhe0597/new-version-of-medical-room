@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Reserve stock on submission and renew expired holds](docs/库存重构开发日志.md)
+
 - [Guard stock counts and deduplicate replenishment](docs/库存重构开发日志.md)
 
 - [Track physical remainders and reconcile stock movements](docs/库存重构开发日志.md)

@@ -157,6 +157,7 @@ class Visit(db.Model):
     total_amount = db.Column(db.Double, default=0.0)
     status = db.Column(db.String(20), default='pending')
     verified_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
+    hold_until = db.Column(db.DateTime)
     verified_at = db.Column(db.DateTime, nullable=True)
     rejected_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
     rejected_at = db.Column(db.DateTime, nullable=True)

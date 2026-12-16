@@ -1,7 +1,8 @@
 from flask import request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
-from backend.app.services.dispensing import check_stock, sale_candidates
+from backend.app.services.stock_lock import serialized_stock_mutation
+from backend.app.services.dispensing import available, check_stock, sale_candidates
 from backend.app.api import bp
 from backend.app.models import User, Patient, Visit, Drug, DrugStockGroup, PrescriptionItem, DiagnosisDict, TextTemplate, OperationLog, Payment, ParkedVisit, VISIT_STATUS_PENDING, utcnow
 import json
@@ -483,6 +484,7 @@ def get_patient_history(patient_id):
 def search_drugs():
     drugs = sale_candidates(request.args.get('keyword', '').strip())
     data = []
+    free = available(drugs)
     for drug in drugs:
         stock_error = None
         if drug.type != 2:
@@ -490,7 +492,7 @@ def search_drugs():
                 stock_error = "已过期"
             elif drug.stock_group_code and not drug.expiry_date:
                 stock_error = "有效期待核实"
-        is_oos = (drug.type in (1, 3) or drug.type is None) and (drug.stock or 0) <= 0
+        is_oos = (drug.type in (1, 3) or drug.type is None) and free[drug.id] <= 0
         data.append({
             "id": drug.id,
             "name": drug.name,
@@ -505,7 +507,7 @@ def search_drugs():
             "has_scattered": drug.has_scattered,
             "scattered_price": drug.scattered_price,
             "conversion_rate": drug.conversion_rate,
-            "stock": drug.stock,
+            "stock": free[drug.id],
             "batch_no": drug.batch_no,
             "expiry_date": drug.expiry_date.isoformat() if drug.expiry_date else None,
             "stock_error": stock_error,
@@ -598,6 +600,7 @@ def search_diagnoses():
 
 @bp.route('/doctor/visits', methods=['POST'])
 @role_required('doctor')
+@serialized_stock_mutation
 def create_visit():
     data = request.get_json() or {}
     patient_id = data.get('patient_id')
@@ -764,7 +767,7 @@ def create_visit():
         special_note=data.get('special_note'),
         consultation_fee=consultation_fee,
         total_amount=total_amount,
-        status=VISIT_STATUS_PENDING
+        status=VISIT_STATUS_PENDING, hold_until=utcnow() + timedelta(minutes=30)
     )
     db.session.add(visit)
     db.session.flush() # get visit.id

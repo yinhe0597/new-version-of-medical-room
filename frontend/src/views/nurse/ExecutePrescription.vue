@@ -74,6 +74,10 @@
           </div>
         </el-card>
 
+        <div v-if="visitDetail.hold_until && ['pending', 'nurse_verified'].includes(visitDetail.status)">
+          库存预留至 {{ visitDetail.hold_until }}
+          <el-button size="small" @click="renewHold">重新核验预留</el-button>
+        </div>
         <el-alert v-if="visitDetail.stock_error" :title="visitDetail.stock_error" type="error" :closable="false" />
         <el-alert v-for="(plan, code) in visitDetail.stock_plan" :key="code" type="info" :closable="false"
           :title="plan.name + ' · ' + plan.batch_no + '　整装 ' + plan.whole_packs + ' 件，散售 ' + plan.portions + ' 份，预计新拆 ' + plan.opened_packs + ' 件'">
@@ -482,6 +486,15 @@ const fetchDetail = async ({ resetDiscountAmounts = false } = {}) => {
     ElMessage.error(error.msg || '获取处方详情失败')
   } finally {
     loading.value = false
+  }
+}
+
+const renewHold = async () => {
+  try {
+    await request.post('/nurse/visits/' + visitId + '/reserve')
+    await fetchDetail()
+  } catch (error) {
+    ElMessage.error(error.msg || '重新预留失败')
   }
 }
 

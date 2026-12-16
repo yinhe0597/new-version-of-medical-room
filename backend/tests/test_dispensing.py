@@ -77,6 +77,7 @@ class DispensingTests(unittest.TestCase):
         db.session.commit()
         self.step(visit, "verify", 400)
         self.order((self.p, 1, False), status=400)
+        self.step(visit, "reject", reason="调整")
         self.order((self.r, 20, False))
         self.assertEqual(self.g.total_units, 20)
 
@@ -111,16 +112,15 @@ class DispensingTests(unittest.TestCase):
         self.step(vid, "revoke", reason="退一盒", confirmed_sealed_packs={self.g.group_code: 1})
         self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (15, 1, 15))
 
-    def test_two_approved_orders_cannot_spend_same_stock(self):
-        first, second = [self.order((self.p, 2, False)) for _ in range(2)]
-        for vid in (first, second):
-            self.step(vid, "verify")
+    def test_two_orders_cannot_reserve_same_stock(self):
+        first = self.order((self.p, 2, False))
+        self.step(first, "verify")
+        self.order((self.p, 2, False), status=400)
         self.step(first, "execute")
-        self.step(second, "execute", 400)
         self.step(first, "execute", 400)
         self.assertEqual(Payment.query.count(), 1)
         self.assertEqual(self.g.total_units, 0)
-        self.assertEqual(InventoryRecord.query.filter_by(visit_id=second).count(), 0)
+        self.assertEqual(Visit.query.count(), 1)
 
     def test_no_repack_at_payment(self):
         vid = self.order((self.p, 1, False))
@@ -241,9 +241,8 @@ class DispensingTests(unittest.TestCase):
         from threading import Barrier
         from unittest.mock import patch
 
-        visits = [self.order((self.r, 15, False)) for _ in range(2)]
-        for vid in visits:
-            self.step(vid, "verify")
+        visits = [self.order((self.r, 15, False))] * 2
+        self.step(visits[0], "verify")
         with patch("backend.app.api.nurse.describe_plans", side_effect=ValueError("snapshot failed")):
             self.step(visits[0], "execute", 400)
         self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (20, 2, 20))
@@ -410,3 +409,21 @@ class DispensingTests(unittest.TestCase):
                   actual_retail_units=0, remark="旧客户端"), 409)
         self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=1,
                   actual_loose_units=1, remark="旧快照", expected_packs=2, expected_units=20, version=1), 409)
+
+    def test_hold_lifecycle(self):
+        from backend.app.models import utcnow
+        vid = self.order((self.r, 15, False))
+        self.order((self.p, 1, False), status=400)
+        v = db.session.get(Visit, vid)
+        before = v.hold_until
+        self.step(vid, "verify")
+        self.assertEqual(v.hold_until, before)
+        v.hold_until = utcnow() - timedelta(seconds=1)
+        db.session.commit()
+        self.step(vid, "execute", 400)
+        second = self.order((self.p, 2, False))
+        self.step(vid, "reserve", 400)
+        self.step(second, "reject", reason="取消")
+        self.step(vid, "reserve")
+        self.step(vid, "execute")
+        self.assertEqual(self.g.total_units, 5)

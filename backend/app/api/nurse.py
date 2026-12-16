@@ -3,7 +3,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
 from backend.app.services.stock_lock import refill_request
 from backend.app.services.dispensing import (
-    apply_stock, batch_stock, check_stock, check_supply_change, describe_plans, restore_groups, sale_candidates,
+    apply_stock, available, batch_stock, check_stock, check_supply_change, describe_plans, restore_groups, sale_candidates,
 )
 from backend.app.api import bp
 from backend.app.models import (
@@ -1362,7 +1362,7 @@ def get_visit_detail(visit_id):
     stock_plan, stock_error = {}, None
     if visit.status in (VISIT_STATUS_PENDING, VISIT_STATUS_NURSE_VERIFIED):
         try:
-            stock_plan = describe_plans(check_stock((i.drug, i.quantity, i.is_scattered) for i in items_list))
+            stock_plan = describe_plans(check_stock(((i.drug, i.quantity, i.is_scattered) for i in items_list), visit))
         except ValueError as exc:
             stock_error = str(exc)
 
@@ -1397,11 +1397,33 @@ def get_visit_detail(visit_id):
             "verified_at": _format_local_dt(visit.verified_at, "%Y-%m-%d %H:%M:%S") if visit.verified_at else None,
             "rejected_by": visit.rejected_by,
             "rejected_at": _format_local_dt(visit.rejected_at, "%Y-%m-%d %H:%M:%S") if visit.rejected_at else None,
+            "hold_expired": bool(visit.hold_until and visit.hold_until <= utcnow()),
+            "hold_until": _format_local_dt(visit.hold_until, "%Y-%m-%d %H:%M:%S") if visit.hold_until else None,
             "stock_plan": stock_plan,
             "stock_error": stock_error,
             "receipt_snapshot": receipt_snapshot,
         }
     }), 200
+
+@bp.route('/nurse/visits/<int:visit_id>/reserve', methods=['POST'])
+@role_required('nurse')
+@serialized_stock_mutation
+def renew_reservation(visit_id):
+    visit = Visit.query.filter_by(id=visit_id).with_for_update().populate_existing().first_or_404()
+    if visit.status not in ("pending", "nurse_verified") or (visit.hold_until and visit.hold_until > utcnow()):
+        return jsonify({"msg": "当前处方不能重新预留"}), 400
+    items = visit.items.all()
+    lock_stock_rows(items)
+    try:
+        check_stock(((i.drug, i.quantity, i.is_scattered) for i in items), visit, renew=True)
+    except ValueError as exc:
+        return jsonify({"msg": str(exc)}), 400
+    visit.hold_until = utcnow() + timedelta(minutes=30)
+    db.session.add(OperationLog(user_id=int(get_jwt_identity()), action_type="nurse_reserve",
+                                target_type="visit", target_id=visit.id, summary="重新预留库存30分钟"))
+    db.session.commit()
+    return jsonify({"msg": "库存已重新预留"})
+
 
 @bp.route('/nurse/visits/<int:visit_id>/verify', methods=['POST'])
 @role_required('nurse')
@@ -1418,7 +1440,7 @@ def verify_visit(visit_id):
         return jsonify({"msg": "Visit has no items"}), 400
 
     try:
-        check_stock((item.drug, item.quantity, item.is_scattered) for item in items)
+        check_stock(((item.drug, item.quantity, item.is_scattered) for item in items), visit)
     except ValueError as exc:
         return jsonify({"msg": str(exc)}), 400
 
@@ -1427,6 +1449,8 @@ def verify_visit(visit_id):
         visit.status = VISIT_STATUS_NURSE_VERIFIED
         visit.verified_by = int(user_id)
         visit.verified_at = utcnow()
+        if not visit.hold_until:
+            visit.hold_until = utcnow() + timedelta(minutes=30)
 
         log = OperationLog(
             user_id=int(user_id),
@@ -1809,6 +1833,7 @@ def delete_service_item(visit_id, item_id):
 def search_services():
     keyword = (request.args.get('keyword') or "").strip()
     services = sale_candidates(keyword, nurse=True)
+    free = available(services)
     today = local_now().date()
     data = []
     for service in services:
@@ -1821,7 +1846,7 @@ def search_services():
             "type": service.type,
             "batch_no": service.batch_no,
             "expiry_date": service.expiry_date.isoformat() if service.expiry_date else None,
-            "stock": service.stock if service.type == 3 else None,
+            "stock": free[service.id] if service.type == 3 else None,
             "expired": bool(service.expiry_date and service.expiry_date < today),
         })
 
@@ -1912,7 +1937,7 @@ def execute_visit(visit_id):
         return jsonify({"msg": "金额格式不正确", "field": str(exc)}), 400
 
     try:
-        plans = check_stock((i.drug, i.quantity, i.is_scattered) for i in items)
+        plans = check_stock(((i.drug, i.quantity, i.is_scattered) for i in items), visit)
     except ValueError as exc:
         db.session.rollback()
         return jsonify({"msg": str(exc)}), 400

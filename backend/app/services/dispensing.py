@@ -1,7 +1,8 @@
 """Resolve a prescription against one coherent stock snapshot per batch."""
 from sqlalchemy import case, or_
 
-from backend.app.models import Drug, DrugStockGroup
+from backend.app import db
+from backend.app.models import Drug, DrugStockGroup, PrescriptionItem, Visit, utcnow
 from backend.app.utils.query import nulls_last_asc
 from backend.app.services.stock_plan import BatchStock, plan_issue
 from backend.app.services.time_utils import local_now
@@ -33,8 +34,35 @@ def batch_stock(group):
                       group.total_units, pack.stock, pack.expiry_date)
 
 
-def check_stock(lines):
-    """Validate (drug, sale quantity, legacy flag) rows without reserving stock."""
+def reserved(exclude=None):
+    q = db.session.query(PrescriptionItem.drug_id, db.func.sum(PrescriptionItem.quantity)).join(
+        Visit, Visit.id == PrescriptionItem.visit_id).filter(
+        Visit.status.in_(("pending", "nurse_verified")), Visit.hold_until > utcnow())
+    if exclude is not None:
+        q = q.filter(Visit.id != exclude)
+    return dict(q.group_by(PrescriptionItem.drug_id).all())
+
+
+def available(drugs):
+    held = reserved()
+    codes = {d.stock_group_code for d in drugs if d.stock_group_code}
+    groups = {g.group_code: g for g in DrugStockGroup.query.filter(DrugStockGroup.group_code.in_(codes))}
+    result = {}
+    for drug in drugs:
+        free = max(0, (drug.stock or 0) - held.get(drug.id, 0))
+        group = groups.get(drug.stock_group_code)
+        if group:
+            units = (group.total_units - held.get(group.pack_drug_id, 0) * group.pack_amount
+                     - held.get(group.retail_drug_id, 0) * (group.retail_amount or 0))
+            free = min(free, max(0, units) // drug.unit_amount) if drug.unit_amount else 0
+        result[drug.id] = free
+    return result
+
+
+def check_stock(lines, visit=None, renew=False):
+    if visit and visit.hold_until and visit.hold_until <= utcnow() and not renew:
+        raise ValueError("库存预留已超时，请重新核实并预留")
+    held = reserved(visit.id if visit else None)
     groups, ordinary = {}, {}
     today = local_now().date()
     for drug, qty, scattered in lines:
@@ -53,7 +81,7 @@ def check_stock(lines):
             if drug.variant_type in ("pack", "retail"):
                 raise ValueError("缺少整散库存关联")
             ordinary[drug.id] = ordinary.get(drug.id, 0) + qty
-            if ordinary[drug.id] > (drug.stock or 0):
+            if ordinary[drug.id] + held.get(drug.id, 0) > (drug.stock or 0):
                 raise ValueError(f"Insufficient stock for {drug.name}")
             continue
         if code not in groups:
@@ -78,6 +106,9 @@ def check_stock(lines):
             raise ValueError(f"{group.base_name} 有效期待核实，请先联合盘点")
         if group.pack_drug.status != 1:
             raise ValueError("整装记录已停用")
+        if held.get(group.pack_drug_id) or held.get(group.retail_drug_id):
+            plan_issue(stock, whole_packs=boxes + held.get(group.pack_drug_id, 0),
+                       portions=portions + held.get(group.retail_drug_id, 0), today=today)
         plan = plan_issue(stock, whole_packs=boxes, portions=portions, today=today)
         plans[code] = (group, plan)
     return plans
@@ -88,7 +119,7 @@ def check_supply_change(visit, drug, quantity, replacing_id=None):
     if drug.type == 3:
         other = sum(line.quantity for line in visit.items
                     if line.drug_id == drug.id and line.id != replacing_id)
-        check_stock([(drug, other + quantity, False)])
+        check_stock([(drug, other + quantity, False)], visit)
 
 
 def describe_plans(plans):
