@@ -1,14 +1,13 @@
 from flask import request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
-from backend.app.services.dispensing import check_stock
+from backend.app.services.dispensing import check_stock, sale_candidates
 from backend.app.api import bp
 from backend.app.models import User, Patient, Visit, Drug, DrugStockGroup, PrescriptionItem, DiagnosisDict, TextTemplate, OperationLog, Payment, ParkedVisit, VISIT_STATUS_PENDING, utcnow
 import json
 from backend.app.utils.decorators import role_required
 from backend.app.utils.money import parse_nonnegative_money
 from backend.app.utils.pagination import parse_pagination
-from backend.app.utils.query import nulls_last_asc
 from backend.app.services.time_utils import format_local_datetime, local_now, parse_local_datetime
 from datetime import datetime, timedelta
 import math
@@ -482,16 +481,7 @@ def get_patient_history(patient_id):
 @bp.route('/doctor/drugs/search', methods=['GET'])
 @role_required('doctor')
 def search_drugs():
-    keyword = request.args.get('keyword', '')
-    query = Drug.query.filter_by(status=1)
-    if keyword:
-        query = query.filter(
-            (Drug.name.contains(keyword, autoescape=True)) |
-            (Drug.specification.contains(keyword, autoescape=True))
-        )
-
-    query = query.order_by(*nulls_last_asc(Drug.storage_location))
-    drugs = query.limit(20).all()
+    drugs = sale_candidates(request.args.get('keyword', '').strip())
     data = []
     for drug in drugs:
         stock_error = None

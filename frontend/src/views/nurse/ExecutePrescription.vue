@@ -281,7 +281,7 @@
             filterable
             remote
             reserve-keyword
-            placeholder="输入项目/耗材名称搜索"
+            placeholder="输入名称、规格或完整批号"
             :remote-method="searchServices"
             :loading="loadingServices"
             style="width: 100%"
@@ -289,7 +289,8 @@
             <el-option
               v-for="item in serviceOptions"
               :key="item.id"
-              :label="`${item.name} [${item.specification}] - ¥${item.price.toFixed(2)}`"
+              :label="serviceLabel(item)"
+              :disabled="item.type === 3 && (item.expired || item.stock <= 0)"
               :value="item.id"
             />
           </el-select>
@@ -613,6 +614,13 @@ const openAddServiceDialog = () => {
   addServiceForm.quantity = 1
   serviceOptions.value = []
   showAddService.value = true
+}
+
+const serviceLabel = item => {
+  const label = item.name + ' [' + item.specification + '] · ¥' + item.price.toFixed(2)
+  if (item.type !== 3) return label
+  return [label, item.batch_no || '无批号', item.expiry_date || '效期待核实',
+    item.expired ? '已过期' : '库存 ' + item.stock + (item.unit || '')].join(' · ')
 }
 
 const searchServices = async (keyword) => {

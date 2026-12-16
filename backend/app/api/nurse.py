@@ -1,7 +1,7 @@
 from flask import request, jsonify, send_file, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
-from backend.app.services.dispensing import apply_stock, batch_stock, check_stock, describe_plans, restore_groups
+from backend.app.services.dispensing import apply_stock, batch_stock, check_stock, describe_plans, restore_groups, sale_candidates
 from backend.app.api import bp
 from backend.app.models import (
     Drug,
@@ -1783,11 +1783,8 @@ def delete_service_item(visit_id, item_id):
 @role_required('nurse')
 def search_services():
     keyword = (request.args.get('keyword') or "").strip()
-    query = Drug.query.filter(Drug.type.in_([2, 3]), Drug.status == 1)
-    if keyword:
-        query = query.filter(or_(Drug.name.contains(keyword, autoescape=True), Drug.specification.contains(keyword, autoescape=True)))
-    services = query.limit(50).all()
-
+    services = sale_candidates(keyword, nurse=True)
+    today = local_now().date()
     data = []
     for service in services:
         data.append({
@@ -1796,6 +1793,11 @@ def search_services():
             "specification": service.specification,
             "price": service.price,
             "unit": service.unit,
+            "type": service.type,
+            "batch_no": service.batch_no,
+            "expiry_date": service.expiry_date.isoformat() if service.expiry_date else None,
+            "stock": service.stock if service.type == 3 else None,
+            "expired": bool(service.expiry_date and service.expiry_date < today),
         })
 
     return jsonify({"data": data}), 200

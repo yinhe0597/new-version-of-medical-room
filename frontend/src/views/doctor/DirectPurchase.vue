@@ -113,7 +113,7 @@
             filterable
             remote
             reserve-keyword
-            placeholder="输入药品名称搜索"
+            placeholder="输入名称、规格或完整批号"
             :remote-method="searchDrugs"
             :loading="loadingDrugs"
             style="width: 100%"

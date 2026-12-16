@@ -1,7 +1,24 @@
 """Resolve a prescription against one coherent stock snapshot per batch."""
-from backend.app.models import DrugStockGroup
+from sqlalchemy import case, or_
+
+from backend.app.models import Drug, DrugStockGroup
+from backend.app.utils.query import nulls_last_asc
 from backend.app.services.stock_plan import BatchStock, plan_issue
 from backend.app.services.time_utils import local_now
+
+
+def sale_candidates(keyword, *, nurse=False):
+    """Only registered rows. Exact lot lookup stays available beyond the name result limit."""
+    query = Drug.query.filter_by(status=1)
+    if nurse:
+        query = query.filter(Drug.type.in_([2, 3]))
+    if keyword:
+        query = query.filter(or_(Drug.batch_no == keyword, Drug.name.contains(keyword, autoescape=True),
+                                 Drug.specification.contains(keyword, autoescape=True)))
+        query = query.order_by(case((Drug.batch_no == keyword, 0),
+                                    (or_(Drug.name == keyword, Drug.base_name == keyword), 1), else_=2))
+    return query.order_by(*nulls_last_asc(Drug.storage_location), *nulls_last_asc(Drug.expiry_date),
+                          Drug.id.asc()).limit(100 if keyword else (50 if nurse else 20)).all()
 
 
 def batch_stock(group):
@@ -78,8 +95,6 @@ def describe_plans(plans):
 
 def apply_stock(group, after):
     """Guard both physical counters. Caller commits ledger and payment together."""
-    from backend.app.models import Drug
-
     changed = DrugStockGroup.query.filter_by(group_code=group.group_code, total_units=group.total_units).update(
         {DrugStockGroup.total_units: after.total_units}, synchronize_session="fetch")
     sealed = Drug.query.filter_by(id=group.pack_drug_id, stock=group.pack_drug.stock).update(

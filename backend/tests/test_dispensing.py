@@ -322,3 +322,27 @@ class DispensingTests(unittest.TestCase):
         for mode, drug in [("scattered", self.r), ("packed", self.p)]:
             result = self.client.get("/api/nurse/drugs?pack=" + mode, headers=self.headers["nurse"])
             self.assertEqual([row["id"] for row in result.get_json()["data"]], [drug.id])
+
+    def supply(self, lot="C1", stock=3):
+        payload = dict(type=3, name="模拟耗材", specification="小号", batch_no=lot, unit="个",
+                       purchase_price=0.5, price=1.25, inbound_quantity=stock,
+                       expiry_date=self.payload["expiry_date"])
+        return db.session.get(Drug, self.post("nurse/inbound", payload, 201)["drug_id"])
+
+    def test_full_name_and_batch_search_find_newer_lots(self):
+        for idx in range(24):
+            last = self.supply(f"C{idx:02d}")
+        def lookup(keyword):
+            return self.client.get("/api/doctor/drugs/search", query_string={"keyword": keyword},
+                                   headers=self.headers["doctor"]).get_json()["data"]
+        self.assertIn(last.id, {row["id"] for row in lookup("模拟耗材")})
+        self.assertEqual([row["id"] for row in lookup("C23")], [last.id])
+        self.assertLessEqual(len(lookup("")), 20)
+
+    def test_nurse_can_identify_consumable_batch_before_adding(self):
+        supply = self.supply()
+        self.supply("C2")
+        rows = self.client.get("/api/nurse/services/search?keyword=C1", headers=self.headers["nurse"]).get_json()["data"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["id"], rows[0]["batch_no"], rows[0]["expiry_date"], rows[0]["stock"]),
+                         (supply.id, "C1", self.payload["expiry_date"], 3))

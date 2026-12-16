@@ -85,7 +85,7 @@
                 filterable
                 remote
                 reserve-keyword
-                placeholder="输入药品或项目名称搜索"
+                placeholder="输入名称、规格或完整批号"
                 :remote-method="searchDrugs"
                 :loading="loadingDrugs"
                 style="flex: 1"
@@ -226,7 +226,7 @@
                       filterable
                       remote
                       reserve-keyword
-                      placeholder="搜索药品添加到本配伍"
+                      placeholder="输入药名、规格或完整批号"
                       :remote-method="searchIvDrugs"
                       :loading="ivDrugSearchLoading"
                       style="width: 100%"
@@ -277,7 +277,7 @@
                       </template>
                     </el-table-column>
                   </el-table>
-                  <div v-if="!group.items.length" style="color: #909399; font-size: 13px; text-align: center; padding: 10px;">请在搜索框中搜索药品添加到本配伍</div>
+                  <div v-if="!group.items.length" style="color: #909399; font-size: 13px; text-align: center; padding: 10px;">请在搜索框中输入药名、规格或完整批号</div>
                 </div>
                 <el-button type="primary" link @click="createCompatGroup">+ 创建配伍</el-button>
               </div>
