@@ -397,30 +397,41 @@ const formatUsageLine = (row) => {
   return `${safeText(row.usage)} / ${safeText(row.dosage)} / ${safeText(row.frequency)} / ${safeText(row.timing)}`
 }
 
-const handleRevoke = () => {
+const handleRevoke = async () => {
   const visitId = currentRow.value.visit_id
-  ElMessageBox.prompt(
-    '此操作将撤销该处方的交易，处方将恢复为待处理状态，库存将自动还原。请输入撤销原因：',
-    '撤销交易确认',
-    {
-      confirmButtonText: '确认撤销',
-      cancelButtonText: '取消',
-      inputPlaceholder: '请输入撤销原因（必填）',
-      inputValidator: (val) => {
-        if (!val || !val.trim()) return '撤销原因不能为空'
-        return true
+  try {
+    const res = await request.get(`/nurse/visits/${visitId}`)
+    const confirmed = {}
+    for (const [code, row] of Object.entries(res.data.receipt_snapshot?.stock_plan || {})) {
+      const max = row.whole_packs + row.opened_packs
+      if (!row.retail_amount || !max) continue
+      const { value } = await ElMessageBox.prompt(
+        row.name + ' · ' + row.batch_no + '，整售 ' + row.whole_packs + ' 件，原计划新拆 ' + row.opened_packs +
+        ' 件。请清点本单仍未拆封的件数，已经拆开的部分按散存回补。',
+        '核实原封退回件数', {
+          inputPlaceholder: '0 至 ' + max,
+          inputValidator: val => /^(0|[1-9]\d*)$/.test(val) && Number(val) <= max || '请填写范围内的整数'
+        }
+      )
+      confirmed[code] = Number(value)
+    }
+    const { value } = await ElMessageBox.prompt(
+      '仅限尚未发药的整单。原交易将标记为已撤销，库存按原单回补。请填写原因。',
+      '撤销交易确认', {
+        confirmButtonText: '确认撤销',
+        cancelButtonText: '取消',
+        inputValidator: val => Boolean(val?.trim()) || '撤销原因不能为空'
       }
-    }
-  ).then(async ({ value }) => {
-    try {
-      await request.post(`/nurse/visits/${visitId}/revoke`, { reason: value.trim() })
-      ElMessage.success('交易已成功撤销')
-      showDetail.value = false
-      await fetchHistory()
-    } catch (error) {
-      ElMessage.error(error.msg || '撤销失败')
-    }
-  }).catch(() => {})
+    )
+    await request.post(`/nurse/visits/${visitId}/revoke`, {
+      reason: value.trim(), confirmed_sealed_packs: confirmed
+    })
+    ElMessage.success('交易已成功撤销')
+    showDetail.value = false
+    await fetchHistory()
+  } catch (error) {
+    if (!['cancel', 'close'].includes(error)) ElMessage.error(error.msg || '撤销失败')
+  }
 }
 
 onMounted(() => {

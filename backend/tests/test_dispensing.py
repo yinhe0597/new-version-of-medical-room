@@ -202,3 +202,55 @@ class DispensingTests(unittest.TestCase):
         day = local_now().date().isoformat()
         row = next(row for row in _compute_monthly_report(day, day)[0] if row.get("stock_group_code") == g.group_code)
         self.assertEqual((row["inbound"], row["adjustment"]), (0, 32))
+
+    def test_cancel_before_opening_and_reject_invalid_confirmation(self):
+        vid, _ = self.pay((self.r, 3, False))
+        for value in (-1, True, 2, 1.5):
+            self.step(vid, "revoke", 400, reason="核对", confirmed_sealed_packs={self.g.group_code: value})
+        self.step(vid, "revoke", reason="尚未拆封", confirmed_sealed_packs={self.g.group_code: 1})
+        self.assertEqual((self.p.stock, self.g.total_units), (2, 20))
+
+    def test_outbound_report_and_excel_charge_per_portion(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        data = self.post("nurse/inbound", dict(self.payload, batch_no="B2", min_sale_unit="2片", min_sale_price=2.5), 201)
+        retail = db.session.get(Drug, data["retail_drug_id"])
+        vid, _ = self.pay((retail, 3, False))
+        self.assertEqual(retail.stock, 7)
+        day = local_now().date().isoformat()
+        path = "/api/admin/statistics/drug-outbound"
+        args = dict(headers=self.headers["admin"], query_string=dict(start_date=day, end_date=day))
+        row = self.client.get(path, **args).get_json()["data"]["details"][0]
+        self.assertEqual((row["is_scattered"], row["unit"], row["quantity"], row["amount"]), (True, "份", 3, 7.5))
+        workbook = load_workbook(BytesIO(self.client.get(path + "/export", **args).data))
+        cells = list(workbook["outbound"].values)[1]
+        self.assertEqual(cells[9:14], ("份", "是", 3, 2.5, 7.5))
+        self.step(vid, "revoke", reason="未发")
+        self.assertEqual(self.client.get(path, **args).get_json()["data"]["details"], [])
+
+    def test_concurrent_checkouts_and_atomic_rollback(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from unittest.mock import patch
+
+        visits = [self.order((self.r, 15, False)) for _ in range(2)]
+        for vid in visits:
+            self.step(vid, "verify")
+        with patch("backend.app.api.nurse.describe_plans", side_effect=ValueError("snapshot failed")):
+            self.step(visits[0], "execute", 400)
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (20, 2, 20))
+        self.assertEqual(Payment.query.count(), 0)
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=visits[0]).count(), 0)
+        db.session.remove()
+        barrier = Barrier(2)
+
+        def execute(vid):
+            with self.app.test_client() as client:
+                barrier.wait(timeout=10)
+                return client.post(f"/api/nurse/visits/{vid}/execute", json={},
+                                   headers=self.headers["nurse"]).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(sorted(pool.map(execute, visits)), [200, 400])
+        self.assertEqual(Payment.query.count(), 1)
+        self.assertEqual(DrugStockGroup.query.one().total_units, 5)

@@ -2377,6 +2377,7 @@ def revoke_visit(visit_id):
             drug.stock = int(drug.stock or 0) + int(restore_units)
 
         # 还原库存组
+        group_before_sealed = {code: group.pack_drug.stock for code, group in group_cache.items()}
         for code, after in restored.items():
             apply_stock(group_cache[code], after)
 
@@ -2423,6 +2424,9 @@ def revoke_visit(visit_id):
             summary=f"撤销交易: {visit.patient.name if visit.patient else '未知'}",
             details=json.dumps({
                 "reason": reason,
+                "confirmed_sealed_packs": {
+                    code: state.sealed_packs - group_before_sealed[code] for code, state in restored.items()
+                },
                 "payment_id": payment.id if payment else None,
                 "payment_amount": payment.amount if payment else None,
                 "payment_method": payment.payment_method if payment else None,

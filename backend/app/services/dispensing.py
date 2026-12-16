@@ -102,6 +102,7 @@ def restore_groups(groups, units, packs, receipt, confirmed):
     for code, group in groups.items():
         current = batch_stock(group)
         whole = packs.get(code, 0)
+        limit = whole
         if saved is not None:
             row = saved[code]
             expected = dict(pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
@@ -109,10 +110,13 @@ def restore_groups(groups, units, packs, receipt, confirmed):
                             whole_packs=whole, issued_units=units[code])
             if not isinstance(row, dict) or any(row.get(k) != v for k, v in expected.items()):
                 raise ValueError("原交易的换算比例或数量已改变，请核对")
-        # Revocation is for undelivered orders. Opened packs stay loose.
+            # A planned split may not have been opened yet. Never reclaim loose
+            # units from a different stock state on the strength of an old plan.
+            if (current.sealed_packs, current.loose_units) == (row.get("sealed_after"), row.get("loose_after")):
+                limit += row["opened_packs"]
         count = confirmed.get(code, whole)
-        if type(count) is not int or not 0 <= count <= whole or (not current.retail_amount and count != whole):
-            raise ValueError("原封退回数不能超过原单整装数量，非拆零组需整装退回")
+        if type(count) is not int or not 0 <= count <= limit or (not current.retail_amount and count != whole):
+            raise ValueError("请核对原封退回件数，库存变化后不可将计划拆零部分折回整装")
         result[code] = replace(current, total_units=current.total_units + units[code],
                                sealed_packs=current.sealed_packs + count)
     return result
