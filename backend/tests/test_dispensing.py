@@ -454,3 +454,32 @@ class DispensingTests(unittest.TestCase):
         self.assertFalse(InventoryRecord.query.filter_by(visit_id=vid).count())
         self.assertEqual((self.g.total_units, self.p.stock), (20, 2))
         self.order((self.p, 2, False))
+
+    def test_short_count_freezes_batch_until_cancelled(self):
+        vid = self.order((self.p, 1, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", defer_delivery=True)
+        self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=0,
+                  actual_loose_units=20, version=self.p.version, expected_packs=2, expected_units=20, remark="全部开封"))
+        self.step(vid, "deliver", 400)
+        def inventory():
+            rows = self.client.get("/api/nurse/drugs", headers=self.headers["nurse"]).json["data"]
+            return next(x for x in rows if x["id"] == self.r.id)
+        self.assertTrue(inventory()["hold_conflict"])
+        self.assertEqual(inventory()["available_stock"], 0)
+        self.order((self.r, 1, False), status=400)
+        self.step(vid, "revoke", reason="未交付退款")
+        self.assertFalse(inventory()["hold_conflict"])
+        self.assertEqual(inventory()["available_stock"], 20)
+        self.assertEqual((self.p.stock, self.r.stock), (0, 20))
+
+    def test_waiting_supply_no_oversell_after_short_count(self):
+        supply = self.supply()
+        vid = self.order((supply, 3, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", defer_delivery=True)
+        self.post("nurse/inventory", dict(drug_id=supply.id, new_stock=2, version=supply.version, remark="少一"))
+        self.step(vid, "deliver", 400)
+        self.order((supply, 1, False), status=400)
+        self.step(vid, "revoke", reason="取消")
+        self.assertEqual(supply.stock, 2)

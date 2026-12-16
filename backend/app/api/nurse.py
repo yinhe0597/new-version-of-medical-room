@@ -3,7 +3,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
 from backend.app.services.stock_lock import refill_request
 from backend.app.services.dispensing import (
-    apply_stock, available, batch_stock, check_stock, check_supply_change, describe_plans, sale_candidates,
+    apply_stock, availability, available, batch_stock, check_stock, check_supply_change, describe_plans, sale_candidates,
 )
 from backend.app.api import bp
 from backend.app.models import (
@@ -453,7 +453,8 @@ def link_inventory():
     except (ValidationError, ValueError, TypeError):
         return jsonify({"msg": "请核对整散包装规格、计量单位及原散售价"}), 400
     if PrescriptionItem.query.join(Visit, Visit.id == PrescriptionItem.visit_id).filter(
-        PrescriptionItem.drug_id.in_(ids), Visit.status.in_([VISIT_STATUS_PENDING, VISIT_STATUS_NURSE_VERIFIED])
+        PrescriptionItem.drug_id.in_(ids),
+        or_(Visit.status.in_([VISIT_STATUS_PENDING, VISIT_STATUS_NURSE_VERIFIED]), Visit.delivery_state == "waiting")
     ).first():
         return jsonify({"msg": "仍有未完成处方，请处理后再关联"}), 409
     payload = dict(data, retail_enabled=True, pack_price=pack.price, purchase_price=pack.purchase_price or 0)
@@ -2186,6 +2187,7 @@ def list_drugs():
         if page_group_codes else []
     )
     page_group_map = {group.group_code: group for group in page_groups}
+    free, conflicts = availability(pagination.items, page_group_map)
     data = []
     for drug in pagination.items:
         group = page_group_map.get(drug.stock_group_code)
@@ -2198,6 +2200,8 @@ def list_drugs():
             "unit": drug.unit,
             "price": drug.price,
             "stock": drug.stock,
+            "available_stock": free[drug.id],
+            "hold_conflict": drug.id in conflicts,
             "batch_no": drug.batch_no,
             "variant_type": drug.variant_type,
             "stock_group_code": drug.stock_group_code,

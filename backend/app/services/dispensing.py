@@ -44,20 +44,29 @@ def reserved(exclude=None):
     return dict(q.group_by(PrescriptionItem.drug_id).all())
 
 
-def available(drugs):
+def availability(drugs, groups=None):
     held = reserved()
-    codes = {d.stock_group_code for d in drugs if d.stock_group_code}
-    groups = {g.group_code: g for g in DrugStockGroup.query.filter(DrugStockGroup.group_code.in_(codes))}
-    result = {}
+    if groups is None:
+        codes = {d.stock_group_code for d in drugs if d.stock_group_code}
+        groups = {g.group_code: g for g in DrugStockGroup.query.filter(DrugStockGroup.group_code.in_(codes))}
+    result, conflicts = {}, set()
     for drug in drugs:
-        free = max(0, (drug.stock or 0) - held.get(drug.id, 0))
+        free = (drug.stock or 0) - held.get(drug.id, 0)
         group = groups.get(drug.stock_group_code)
         if group:
             units = (group.total_units - held.get(group.pack_drug_id, 0) * group.pack_amount
                      - held.get(group.retail_drug_id, 0) * (group.retail_amount or 0))
-            free = min(free, max(0, units) // drug.unit_amount) if drug.unit_amount else 0
-        result[drug.id] = free
-    return result
+            if units < 0 or held.get(group.pack_drug_id, 0) > (group.pack_drug.stock or 0):
+                conflicts.add(drug.id)
+            free = min(free, units // drug.unit_amount) if drug.unit_amount else 0
+        elif drug.type != 2 and free < 0:
+            conflicts.add(drug.id)
+        result[drug.id] = 0 if drug.id in conflicts else max(0, free)
+    return result, conflicts
+
+
+def available(drugs):
+    return availability(drugs)[0]
 
 
 def check_stock(lines, visit=None, renew=False):

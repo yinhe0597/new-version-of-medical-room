@@ -61,10 +61,12 @@
                 <span v-else>独立库存</span>
               </template>
             </el-table-column>
-            <el-table-column prop="stock" label="可售数量" width="120">
+            <el-table-column prop="stock" label="账面数量" width="100" />
+            <el-table-column prop="available_stock" label="扣预留后" width="148">
               <template #default="scope">
-                <el-tag :type="scope.row.stock < 10 ? 'danger' : 'success'">
-                  {{ scope.row.stock }}
+                <el-tag :type="scope.row.available_stock < 10 ? 'danger' : 'success'">
+                  {{ scope.row.available_stock }}
+                  <span v-if="scope.row.hold_conflict">预留不足，请复盘</span>
                 </el-tag>
               </template>
             </el-table-column>
