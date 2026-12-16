@@ -2,7 +2,7 @@
   <div class="inventory-container">
     <el-tabs v-model="activeTab" class="inventory-tabs">
       <el-tab-pane label="入库录入" name="entry">
-        <DrugEntry @submitted="handleInboundSubmitted" />
+        <DrugEntry @submitted="handleInboundSubmitted" @refill="findBatch" />
       </el-tab-pane>
 
       <!-- 盘点操作标签页 -->
@@ -49,7 +49,14 @@
                 <span style="color: #67C23A; font-weight: bold;">¥ {{ scope.row.price.toFixed(2) }}</span>
               </template>
             </el-table-column>
-            <el-table-column prop="stock" label="当前系统库存" width="120">
+            <el-table-column prop="batch_no" label="批号" />
+            <el-table-column label="同批实存（整散共享）" min-width="170">
+              <template #default="{ row }">
+                <span v-if="row.stock_group_code">{{ row.group_sealed_packs }} 整装 + {{ row.group_loose_units }} {{ row.group_unit_name }}散存</span>
+                <span v-else>独立库存</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="stock" label="可售数量" width="120">
               <template #default="scope">
                 <el-tag :type="scope.row.stock < 10 ? 'danger' : 'success'">
                   {{ scope.row.stock }}
@@ -58,6 +65,7 @@
             </el-table-column>
             <el-table-column label="操作" width="150" fixed="right">
               <template #default="scope">
+                <el-button v-if="scope.row.variant_type === 'pack'" size="small" @click="refill(scope.row)">补货</el-button>
                 <el-button type="primary" size="small" @click="openInventoryDialog(scope.row)">
                   盘点
                 </el-button>
@@ -385,7 +393,7 @@
         width="450px"
       >
         <div style="margin-bottom: 20px; font-size: 13px; color: #606266; line-height: 1.5;">
-          该药品为整散共享库存，请填写整装数量和不足一整装的零售份数。
+          仅填写未拆封整装和全部已拆散存。散存即使足够一整盒也不折回整装。
         </div>
         <el-form :model="groupForm" :rules="groupRules" ref="groupFormRef" label-width="100px">
           <el-form-item label="药品名称">
@@ -394,14 +402,17 @@
           <el-form-item label="包装规格">
             <span>{{ currentDrug?.group_pack_amount || '未知' }} {{ currentDrug?.group_unit_name || '最小单位' }} / 整装</span>
           </el-form-item>
-          <el-form-item label="实际整件数" prop="actual_packs">
+          <el-form-item label="原封件数" prop="actual_packs">
             <el-input-number v-model="groupForm.actual_packs" :min="0" :step="1" />
           </el-form-item>
-          <el-form-item label="零售份数" prop="actual_retail_units">
+          <el-form-item v-if="!currentDrug?.expiry_date" label="核实有效期">
+          <el-date-picker v-model="groupForm.expiry_date" type="date" value-format="YYYY-MM-DD" placeholder="核实后方可开方" />
+        </el-form-item>
+        <el-form-item :label="'已拆散存（' + currentDrug?.group_unit_name + '）'" prop="actual_loose_units">
             <el-input-number
-              v-model="groupForm.actual_retail_units"
+              v-model="groupForm.actual_loose_units"
               :min="0"
-              :max="groupRetailLimit"
+              step-strictly
               :step="1"
               :disabled="!currentDrug?.group_retail_amount"
             />
@@ -438,7 +449,7 @@ import { Search, Cpu } from '@element-plus/icons-vue'
 import { ElMessage, ElLoading, ElMessageBox } from 'element-plus'
 import request from '@/api/request'
 import DrugEntry from '@/components/DrugEntry.vue'
-import { calcGroupRetailLimit, calcGroupTotalUnits, splitGroupStock } from '@/utils/inventoryCalc'
+import { calcGroupTotalUnits } from '@/utils/inventoryCalc'
 
 const activeTab = ref('inventory')
 
@@ -527,26 +538,21 @@ const rules = {
 
 const groupForm = ref({
   actual_packs: 0,
-  actual_retail_units: 0,
+  actual_loose_units: 0,
   remark: ''
 })
 
 const groupRules = {
   actual_packs: [{ required: true, message: '请输入实际整件数', trigger: 'blur' }],
-  actual_retail_units: [{ required: true, message: '请输入零售份数', trigger: 'blur' }],
+  actual_loose_units: [{ required: true, message: '请输入散存数量', trigger: 'blur' }],
   remark: [{ required: true, message: '请填写盘点备注', trigger: 'blur' }]
 }
 
-const groupRetailLimit = computed(() => calcGroupRetailLimit(
-  currentDrug.value?.group_pack_amount,
-  currentDrug.value?.group_retail_amount
-))
-
 const groupTotalUnits = computed(() => calcGroupTotalUnits(
   groupForm.value.actual_packs,
-  groupForm.value.actual_retail_units,
+  groupForm.value.actual_loose_units,
   currentDrug.value?.group_pack_amount,
-  currentDrug.value?.group_retail_amount
+  1
 ))
 
 const fetchDrugs = async () => {
@@ -594,19 +600,45 @@ const fetchRecords = async () => {
 const openInventoryDialog = (drug) => {
   currentDrug.value = drug
   if (drug && drug.stock_group_code) {
-    const { packs, retailUnits } = splitGroupStock(
-      drug.group_total_units,
-      drug.group_pack_amount,
-      drug.group_retail_amount
-    )
-    groupForm.value.actual_packs = packs
-    groupForm.value.actual_retail_units = retailUnits
+    groupForm.value.actual_packs = drug.group_sealed_packs
+    groupForm.value.actual_loose_units = drug.group_loose_units
+    groupForm.value.expiry_date = null
     groupForm.value.remark = ''
     groupDialogVisible.value = true
   } else {
     form.value.new_stock = drug.stock
     form.value.remark = ''
     dialogVisible.value = true
+  }
+}
+
+const findBatch = (name) => {
+  activeTab.value = 'inventory'
+  searchQuery.value = name
+  handleInboundSubmitted()
+}
+
+const expectedStock = row => ({
+  group_code: row.stock_group_code,
+  expected_packs: row.group_sealed_packs,
+  expected_units: row.group_total_units
+})
+
+const refill = async (row) => {
+  if (!row.expiry_date) return ElMessage.warning('请先在联合盘点中补录有效期')
+  try {
+    const { value } = await ElMessageBox.prompt(
+      row.name + ' · ' + row.specification + ' · 批号 ' + row.batch_no + ' · 有效期 ' + row.expiry_date +
+      '。仅限相同批次、相同进价，请输入新增原封件数。',
+      '同批补货', { inputPattern: /^[1-9]\d*$/, inputErrorMessage: '请输入正整数' }
+    )
+    await request.post('/nurse/inventory/refill', {
+      ...expectedStock(row), packs: Number(value), batch_no: row.batch_no, expiry_date: row.expiry_date
+    })
+    ElMessage.success('已补货')
+    await fetchDrugs()
+  } catch (err) {
+    if (!['cancel', 'close'].includes(err)) ElMessage.error(err.msg || '补货失败')
   }
 }
 
@@ -617,9 +649,10 @@ const submitGroupInventory = async () => {
       submitting.value = true
       try {
         await request.post('/nurse/inventory/group', {
-          group_code: currentDrug.value.stock_group_code,
+          ...expectedStock(currentDrug.value),
+          expiry_date: groupForm.value.expiry_date,
           actual_packs: groupForm.value.actual_packs,
-          actual_retail_units: groupForm.value.actual_retail_units,
+          actual_loose_units: groupForm.value.actual_loose_units,
           remark: groupForm.value.remark
         })
         ElMessage.success('联合盘点成功')

@@ -143,7 +143,7 @@
           <el-date-picker
             v-model="form.expiry_date"
             type="date"
-            placeholder="选择有效期（可选）"
+            placeholder="未填有效期须盘点核实后才能开方"
             value-format="YYYY-MM-DD"
             :disabled-date="disableExpiredDate"
             clearable
@@ -217,13 +217,11 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/api/request'
 import { disableExpiredDate } from '@/utils/inventoryCalc'
 
-const router = useRouter()
-const emit = defineEmits(['submitted'])
+const emit = defineEmits(['submitted', 'refill'])
 
 const formRef = ref(null)
 const submitting = ref(false)
@@ -431,7 +429,8 @@ const submit = async () => {
           '重复校验',
           { confirmButtonText: '前往补货', cancelButtonText: '取消', type: 'warning' }
         ).then(() => {
-          router.push('/nurse/drugs')
+          if (form.value.type === 1) emit('refill', form.value.name)
+          else ElMessage.info('耗材请在物资管理中补货')
         }).catch(() => {})
         return
       }

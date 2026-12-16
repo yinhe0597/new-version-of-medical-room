@@ -1,7 +1,7 @@
 from flask import request, jsonify, send_file, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
-from backend.app.services.dispensing import apply_stock, check_stock, describe_plans, restore_groups
+from backend.app.services.dispensing import apply_stock, batch_stock, check_stock, describe_plans, restore_groups
 from backend.app.api import bp
 from backend.app.models import (
     Drug,
@@ -49,6 +49,7 @@ from backend.app.services.time_utils import (
     local_now,
     parse_local_datetime,
 )
+from dataclasses import replace
 from datetime import datetime, date, timezone, timedelta
 from sqlalchemy import and_, or_, func
 from decimal import Decimal, InvalidOperation
@@ -639,109 +640,87 @@ def update_inventory():
         current_app.logger.exception("Inventory update failed: drug_id=%s", drug_id)
         return jsonify({"msg": "库存调整失败，请稍后重试"}), 500
 
+def _save_group_counts(group, after, operation, remark):
+    before = [(drug, drug.stock) for drug in (group.pack_drug, group.retail_drug) if drug]
+    apply_stock(group, after)
+    now = utcnow()
+    for drug, old in before:
+        db.session.add(InventoryRecord(
+            drug_id=drug.id, nurse_id=int(get_jwt_identity()), old_stock=old, new_stock=drug.stock,
+            operation_type=operation, remark=_inventory_remark(remark), timestamp=now,
+        ))
+    db.session.commit()
+
+
+@bp.route('/nurse/inventory/refill', methods=['POST'])
 @bp.route('/nurse/inventory/group', methods=['POST'])
 @role_required('nurse')
 @serialized_stock_mutation
 def update_group_inventory():
-    data = request.get_json() or {}
-    group_code = data.get('group_code')
-    actual_packs = data.get('actual_packs')
-    actual_retail_units = data.get('actual_retail_units')
-    remark = data.get('remark')
-
-    if group_code is None or actual_packs is None or actual_retail_units is None or not remark:
-        return jsonify({"msg": "Missing required fields"}), 400
-
-    try:
-        parsed_packs = Decimal(str(actual_packs))
-        parsed_retail_units = Decimal(str(actual_retail_units))
-        if (
-            isinstance(actual_packs, bool)
-            or isinstance(actual_retail_units, bool)
-            or not parsed_packs.is_finite()
-            or not parsed_retail_units.is_finite()
-            or parsed_packs != parsed_packs.to_integral_value()
-            or parsed_retail_units != parsed_retail_units.to_integral_value()
-        ):
-            raise ValueError
-        actual_packs = int(parsed_packs)
-        actual_retail_units = int(parsed_retail_units)
-    except (InvalidOperation, TypeError, ValueError):
-        return jsonify({"msg": "Invalid quantity values"}), 400
-
-    if actual_packs < 0 or actual_retail_units < 0:
-        return jsonify({"msg": "Quantity cannot be negative"}), 400
-
-    group = DrugStockGroup.query.filter_by(group_code=group_code).with_for_update().first()
+    data = request.get_json()
+    if not isinstance(data, dict) or not isinstance(data.get("group_code"), str):
+        return jsonify({"msg": "缺少库存组"}), 400
+    group = DrugStockGroup.query.filter_by(group_code=data["group_code"]).with_for_update().first()
     if not group:
         return jsonify({"msg": "Stock group not found"}), 404
-
-    if group.retail_drug_id and group.retail_amount:
-        retail_units_per_pack = int(group.pack_amount) // int(group.retail_amount)
-        if actual_retail_units >= retail_units_per_pack:
-            return jsonify({
-                "msg": "零售份数必须小于一整装所含份数，请折算到整装数量",
-                "field": "actual_retail_units",
-            }), 400
-    elif actual_retail_units != 0:
-        return jsonify({
-            "msg": "该库存组未启用零售，零售份数必须为0",
-            "field": "actual_retail_units",
-        }), 400
-
-    user_id = get_jwt_identity()
-
     try:
-        retail_amount = int(group.retail_amount or 0)
-        new_total_units = actual_packs * group.pack_amount + actual_retail_units * retail_amount
-        if new_total_units > _MAX_STOCK_VALUE:
-            return jsonify({"msg": "盘点后库存数量超过系统上限", "field": "actual_packs"}), 400
-
-        if new_total_units == group.total_units:
-            return jsonify({"msg": "Inventory is already accurate, no changes made"}), 200
-
-        group.total_units = new_total_units
-        stocks = recompute_variant_stocks(group.total_units, group.pack_amount, group.retail_amount)
-        
-        now = utcnow()
-
-        if group.pack_drug:
-            pack_old = int(group.pack_drug.stock or 0)
-            group.pack_drug.stock = stocks["pack_stock"]
-            db.session.add(
-                InventoryRecord(
-                    drug_id=group.pack_drug.id,
-                    nurse_id=int(user_id),
-                    old_stock=pack_old,
-                    new_stock=group.pack_drug.stock,
-                    operation_type=INVENTORY_OPERATION_ADJUSTMENT,
-                    remark=_inventory_remark(f"联合盘点({remark})"),
-                    timestamp=now,
-                )
-            )
-
-        if group.retail_drug and stocks.get("retail_stock") is not None:
-            retail_old = int(group.retail_drug.stock or 0)
-            group.retail_drug.stock = stocks["retail_stock"]
-            db.session.add(
-                InventoryRecord(
-                    drug_id=group.retail_drug.id,
-                    nurse_id=int(user_id),
-                    old_stock=retail_old,
-                    new_stock=group.retail_drug.stock,
-                    operation_type=INVENTORY_OPERATION_ADJUSTMENT,
-                    remark=_inventory_remark(f"联合盘点(散)({remark})"),
-                    timestamp=now,
-                )
-            )
-
-        db.session.commit()
-        return jsonify({"msg": "Group inventory updated successfully"}), 200
-
+        stock = batch_stock(group)
+        refill = request.path.endswith('/refill')
+        physical = "actual_loose_units" in data
+        if refill or physical:
+            if any(type(data.get(k)) is not int for k in ("expected_packs", "expected_units")):
+                raise ValueError("缺少盘点前库存")
+            if (data["expected_packs"], data["expected_units"]) != (stock.sealed_packs, stock.total_units):
+                return jsonify({"msg": "库存已变化，请刷新后重新核对"}), 409
+        if refill:
+            if (not group.batch_no or data.get("batch_no") != group.batch_no
+                    or not stock.expiry_date or stock.expiry_date < local_now().date()
+                    or data.get("expiry_date") != stock.expiry_date.isoformat()
+                    or group.pack_drug.status != 1):
+                raise ValueError("补货须核对原批号和有效期，异批次请新建入库")
+            after = stock.receive(data.get("packs"))
+            _save_group_counts(group, after, INVENTORY_OPERATION_INBOUND, f"同批补货 {group.batch_no}")
+        else:
+            remark = data.get("remark")
+            packs = data.get("actual_packs")
+            if not isinstance(remark, str) or not remark.strip() or type(packs) is not int or packs < 0:
+                raise ValueError("请填写原封整装数量和盘点原因")
+            if physical:
+                loose = data["actual_loose_units"]
+                if "actual_retail_units" in data or type(loose) is not int or loose < 0:
+                    raise ValueError("请按最小单位填写散存")
+            else:
+                # Earlier clients submit a remainder in sale portions.
+                portions = data.get("actual_retail_units")
+                if type(portions) is not int or portions < 0:
+                    raise ValueError("零售份数需为非负整数")
+                loose = portions * (stock.retail_amount or 1)
+                if loose >= stock.pack_amount:
+                    raise ValueError("请使用新版联合盘点登记全部散存")
+            if loose and (not stock.retail_amount or loose % stock.retail_amount):
+                raise ValueError("散存须能按该组零售份数完整记账")
+            total = packs * stock.pack_amount + loose
+            if total > _MAX_STOCK_VALUE:
+                raise ValueError("盘点后库存数量超过系统上限")
+            after = replace(stock, total_units=total, sealed_packs=packs)
+            if data.get("expiry_date"):
+                expiry = date.fromisoformat(str(data["expiry_date"]))
+                if stock.expiry_date and stock.expiry_date != expiry:
+                    raise ValueError("不可通过盘点修改已有有效期")
+                group.pack_drug.expiry_date = expiry
+                if group.retail_drug:
+                    group.retail_drug.expiry_date = expiry
+                remark = f"效期 {expiry} {remark}"
+            _save_group_counts(group, after, INVENTORY_OPERATION_ADJUSTMENT, f"联合盘点({remark})")
+        return jsonify({"msg": "库存已更新"}), 200
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"msg": str(exc)}), 400
     except Exception:
         db.session.rollback()
-        current_app.logger.exception("Group inventory update failed: group_code=%s", group_code)
-        return jsonify({"msg": "库存组盘点失败，请稍后重试"}), 500
+        current_app.logger.exception("Group inventory update failed")
+        return jsonify({"msg": "库存组更新失败，请稍后重试"}), 500
+
 
 @bp.route('/nurse/inventory/records', methods=['GET'])
 @role_required(['nurse', 'admin'])
@@ -2018,6 +1997,9 @@ def list_drugs():
             "stock_group_code": drug.stock_group_code,
             "unit_amount": drug.unit_amount,
             "group_total_units": group.total_units if group else None,
+            "group_sealed_packs": group.pack_drug.stock if group and group.pack_drug else None,
+            "group_loose_units": (group.total_units - group.pack_drug.stock * group.pack_amount
+                                  if group and group.pack_drug else None),
             "group_pack_amount": group.pack_amount if group else None,
             "group_retail_amount": group.retail_amount if group else None,
             "group_unit_name": group.unit_name if group else None,

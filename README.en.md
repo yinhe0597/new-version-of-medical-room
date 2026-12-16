@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Count physical loose units and replenish matching batches](docs/库存重构开发日志.md)
+
 - [Open only the required packs at checkout and reconcile reversals](docs/库存重构开发日志.md)
 
 - [Validate sealed packs and portions at prescribing and review](docs/库存重构开发日志.md)
