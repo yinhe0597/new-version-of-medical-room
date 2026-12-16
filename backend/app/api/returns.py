@@ -101,10 +101,18 @@ def register_return():
 @bp.get("/returns")
 @role_required(["admin", "nurse", "finance"])
 def list_returns():
-    private = db.session.get(User, int(get_jwt_identity())).role != "finance"
+    actor = db.session.get(User, int(get_jwt_identity()))
+    private = actor.role != "finance"
+    delegates = []
+    if actor.role == "admin":
+        delegates = [dict(id=u.id, name=u.real_name or u.username, enabled=u.can_confirm_refunds)
+                     for u in User.query.filter_by(role="nurse", is_active=True).order_by(User.id)]
     rows = PatientReturn.query.order_by(PatientReturn.id.desc()).paginate(per_page=30, error_out=False)
-    return jsonify(data=dict(total=rows.total, rows=[
+    can_confirm = actor.role == "finance" or (actor.role == "nurse" and actor.can_confirm_refunds)
+    return jsonify(data=dict(total=rows.total, delegates=delegates, can_confirm=can_confirm, rows=[
         dict(id=r.id, visit_id=r.visit_id, amount_cents=r.amount_cents, state=r.state,
+             refunded_at=format_local_datetime(r.refunded_at) if r.refunded_at else None,
+             reference=r.reference if actor.role != "nurse" or can_confirm else None,
              registered_at=format_local_datetime(r.registered_at), reason=r.reason if private else None,
              note=r.review_note if private else None, items=json.loads(r.items)) for r in rows.items]))
 
@@ -124,6 +132,51 @@ def review_return(key):
         return jsonify(msg="请填写复核意见"), 400
     record.review_note = note.strip()
     record.state = "approved" if data["approve"] else "held"
+    if data["approve"] and record.amount_cents == 0:
+        record.state = "closed"
     record.reviewed_by, record.reviewed_at = int(get_jwt_identity()), utcnow()
     _audit(record, "return_review")
     return jsonify(msg="复核已保存，实物继续隔离")
+
+
+@bp.post("/admin/refund-delegates/<int:key>")
+@role_required("admin")
+@serialized_stock_mutation
+def delegate_refunds(key):
+    nurse = User.query.filter_by(id=key, role="nurse").with_for_update().populate_existing().first_or_404()
+    data = request.get_json()
+    if not isinstance(data, dict) or type(data.get("enabled")) is not bool:
+        return jsonify(msg="请指定授权状态"), 400
+    nurse.can_confirm_refunds = data["enabled"]
+    db.session.add(OperationLog(user_id=int(get_jwt_identity()), target_type="user", target_id=nurse.id,
+                                action_type="refund_delegate",
+                                summary="授权代确认退款" if nurse.can_confirm_refunds else "撤销代确认退款"))
+    db.session.commit()
+    return jsonify(msg="授权已更新")
+
+
+@bp.post("/finance/returns/<int:key>/confirm")
+@role_required(["finance", "nurse"])
+@serialized_stock_mutation
+def confirm_refund(key):
+    actor = User.query.filter_by(id=int(get_jwt_identity())).with_for_update().populate_existing().one()
+    if not actor.is_active or not (actor.role == "finance" or (actor.role == "nurse" and actor.can_confirm_refunds)):
+        return jsonify(msg="未获退款确认授权"), 403
+    record = PatientReturn.query.filter_by(id=key).with_for_update().populate_existing().first_or_404()
+    if record.state != "approved" or not _eligible(record.visit):
+        return jsonify(msg="请核对审批状态和原收款单，禁止重复确认"), 409
+    data = request.get_json()
+    if (not isinstance(data, dict) or type(data.get("amount_cents")) is not int
+            or data["amount_cents"] != record.amount_cents):
+        return jsonify(msg="实退金额须与复核金额一致"), 400
+    ref = data.get("reference")
+    if not isinstance(ref, str) or not 0 < len(ref.strip()) <= 96:
+        return jsonify(msg="请填写实际退款凭证号"), 400
+    if PatientReturn.query.filter_by(reference=ref.strip()).with_for_update().first():
+        return jsonify(msg="该退款凭证已使用"), 409
+    record.state = "refunded"
+    record.reference = ref.strip()
+    record.refunded_at = utcnow()
+    record.refunded_by = actor.id
+    _audit(record, "refund_nurse" if actor.role == "nurse" else "refund_finance")
+    return jsonify(msg="已按实退金额冲减")

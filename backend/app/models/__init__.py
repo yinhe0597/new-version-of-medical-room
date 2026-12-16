@@ -37,6 +37,7 @@ def is_visit_status_transition_allowed(from_status, to_status):
     return to_status in VISIT_ALLOWED_STATUS_TRANSITIONS.get(from_status, set())
 
 class User(db.Model):
+    can_confirm_refunds = db.Column(db.Boolean, nullable=False, server_default="0", default=False)
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(64), index=True, unique=True)
     password_hash = db.Column(db.String(256))
@@ -252,6 +253,9 @@ class PatientReturn(db.Model):
     reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id"))
     reviewed_at = db.Column(db.DateTime)
     review_note = db.Column(db.String(200))
+    refunded_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+    refunded_at = db.Column(db.DateTime)
+    reference = db.Column(db.String(96), unique=True)
     visit = db.relationship("Visit")
 
 

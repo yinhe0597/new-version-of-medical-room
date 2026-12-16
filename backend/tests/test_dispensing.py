@@ -596,3 +596,84 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual((self.g.total_units, self.p.stock), (17, 1))
         self.assertEqual(InventoryRecord.query.filter_by(visit_id=vid).count(), 1)
         self.assertEqual(Payment.query.one().status, "completed")
+
+    def test_actual_refund_in_cents(self):
+        from backend.app.models import PatientReturn, utcnow
+        finance = User(username="finance", role="finance")
+        db.session.add(finance)
+        self.patient.patient_type = "staff"
+        db.session.commit()
+        token = create_access_token(identity=str(finance.id), additional_claims={"ver": finance.token_version})
+        self.headers["finance"] = {"Authorization": "Bearer " + token}
+        vid = self.order((self.r, 3, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", employee_discount=True, actual_consultation_fee=0, actual_drug_amount=1.01)
+        item = db.session.get(Visit, vid).items.one()
+        nurse = User.query.filter_by(role="nurse").one()
+        def revenue():
+            day = str(local_now().date())
+            return self.client.get("/api/admin/statistics/revenue", headers=self.headers["admin"],
+                                   query_string=dict(start_date=day, end_date=day)).json["data"]
+        self.assertEqual(revenue()["total_revenue"], 1.01)
+        for old, qty, cents in [(0, 1, 33), (1, 2, 68)]:
+            data = self.post("nurse/returns", dict(visit_id=vid, reason="隔离",
+                             items=[dict(item_id=item.id, quantity=qty, returned=old)]), 201)
+            self.assertEqual(data["amount_cents"], cents)
+            key = data["id"]
+            path = f"finance/returns/{key}/confirm"
+            body = dict(amount_cents=cents, reference=f"test-{key}")
+            self.post(path, body, 409)
+            self.post(f"admin/returns/{key}/review", dict(approve=True, note="通过"))
+            self.post(path, body, 403, role="nurse")
+            self.post(path, dict(body, amount_cents=999), 400)
+            if old:
+                self.post(f"admin/refund-delegates/{nurse.id}", dict(enabled=True))
+                self.post(path, dict(body, reference="test-1"), 409, role="nurse")
+                self.post(path, body, role="nurse")
+                self.post(f"admin/refund-delegates/{nurse.id}", dict(enabled=False))
+            else:
+                self.post(path, body)
+            self.post(path, body, 409)
+        self.assertAlmostEqual(revenue()["total_revenue"], 0)
+        self.assertEqual(self.g.total_units, 17)
+        Payment.query.one().payment_date = utcnow() - timedelta(days=40)
+        db.session.commit()
+        self.assertAlmostEqual(revenue()["drug_revenue"], -1.01)
+        self.assertEqual(PatientReturn.query.filter_by(state="refunded").count(), 2)
+        from io import BytesIO
+        from openpyxl import load_workbook
+
+        def get(url):
+            result = self.client.get("/api/" + url, headers=self.headers["finance"])
+            self.assertEqual(result.status_code, 200)
+            return result
+
+        self.assertEqual(get("finance/dashboard/summary").json["data"]["today_revenue"], -1.01)
+        self.assertEqual(get("finance/revenue/by-type").json["data"]["drug_revenue"], -1.01)
+        self.assertEqual(get("finance/profit-trend").json["data"][-1]["revenue"], -1.01)
+        rows = get("returns").json["data"]["rows"]
+        self.assertTrue(all(not x["reason"] and not x["note"] for x in rows))
+        export = load_workbook(BytesIO(get("admin/statistics/revenue/export").data))
+        records = list(export.worksheets[0].values)[1:]
+        self.assertEqual(sorted(row[11] for row in records), [-0.68, -0.33])
+        self.assertTrue(all(row[6] == "退药冲减" for row in records))
+
+    def test_patient_return_zero_and_legacy(self):
+        from backend.app.models import PatientReturn
+        supply = self.supply()
+        supply.price = 0
+        supply.billable = False
+        db.session.commit()
+        vid, _ = self.pay((supply, 1, False))
+        visit = db.session.get(Visit, vid)
+        payload = dict(visit_id=vid, reason="隔离", items=[
+            dict(item_id=visit.items.one().id, quantity=1, returned=0)])
+        visit.delivery_state = None
+        db.session.commit()
+        self.post("nurse/returns", payload, 400)
+        visit.delivery_state = "delivered"
+        db.session.commit()
+        key = self.post("nurse/returns", payload, 201)["id"]
+        self.post(f"admin/returns/{key}/review", dict(approve=True, note="已核实"))
+        self.assertEqual(db.session.get(PatientReturn, key).state, "closed")
+        self.assertEqual(supply.stock, 2)

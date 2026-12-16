@@ -113,6 +113,9 @@
       <el-table :data="stats.details" stripe style="width: 100%" max-height="400">
         <el-table-column prop="date" label="时间" width="170" />
         <el-table-column prop="visit_id" label="就诊ID" width="90" />
+        <el-table-column label="收支" width="115">
+          <template #default="{ row }">{{ row.refund_id ? '退药 #' + row.refund_id : '收款' }}</template>
+        </el-table-column>
         <el-table-column label="患者" width="120">
           <template #default="scope">{{ maskName(scope.row.patient_name) }}</template>
         </el-table-column>

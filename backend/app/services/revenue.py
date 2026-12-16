@@ -119,3 +119,35 @@ def allocate_payment_revenue(payment, visit, items):
         explicit_consult=getattr(payment, "actual_consultation_fee", None),
         explicit_items=getattr(payment, "actual_drug_amount", None),
     )
+
+
+def refunds_in_period(start, end, doctor_id=None, nurse_id=None):
+    from backend.app.models import PatientReturn, Payment, Visit
+
+    query = PatientReturn.query.filter(PatientReturn.state == "refunded",
+                                       PatientReturn.refunded_at >= start, PatientReturn.refunded_at < end)
+    if doctor_id or nurse_id:
+        query = query.join(Visit, Visit.id == PatientReturn.visit_id).join(Payment, Payment.visit_id == Visit.id)
+        if doctor_id:
+            query = query.filter(Visit.doctor_id == doctor_id)
+        if nurse_id:
+            query = query.filter(Payment.nurse_id == nurse_id)
+    return query.all()
+
+
+def refund_breakdown(record):
+    import json
+
+    # Quarantined items are not resold, so their original cost is not reversed.
+    parts = json.loads(record.items)
+    total = -record.amount_cents / 100
+    return dict(total=total, cost=0, profit=total, consultation=0, service=0,
+                drug=-sum(p["cents"] for p in parts if p["category"] == "drug") / 100,
+                consumable=-sum(p["cents"] for p in parts if p["category"] == "consumable") / 100)
+
+
+def revenue_events(payments, start, end, doctor_id, nurse_id):
+    events = [(p.payment_date, p, None) for p in payments]
+    events.extend((r.refunded_at, r.visit.payment, r)
+                  for r in refunds_in_period(start, end, doctor_id, nurse_id))
+    return sorted(events, key=lambda event: event[0], reverse=True)

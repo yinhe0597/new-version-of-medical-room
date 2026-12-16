@@ -10,7 +10,7 @@ from backend.app.models import (
 )
 from backend.app.utils.decorators import role_required
 from backend.app.services.stock_lock import serialized_stock_mutation
-from backend.app.services.revenue import allocate_revenue
+from backend.app.services.revenue import allocate_revenue, revenue_events, refund_breakdown
 from backend.app.services.revenue_query import fetch_revenue_weights
 from backend.app.services.time_utils import (
     format_local_datetime,
@@ -2086,13 +2086,13 @@ def get_revenue_stats():
         start_idx = (page - 1) * per_page
         end_idx = start_idx + per_page
         finance_view = _current_user_is_finance()
-        for p in payments:
+        for event_at, p, refund in revenue_events(payments, start, end, doctor_id, nurse_id):
             v = p.visit
             if v is None:
                 continue
 
             weights = weights_by_visit.get(v.id, {})
-            breakdown = allocate_revenue(
+            breakdown = refund_breakdown(refund) if refund else allocate_revenue(
                 p.amount,
                 v.consultation_fee,
                 weights,
@@ -2118,8 +2118,9 @@ def get_revenue_stats():
 
             if start_idx <= detail_index < end_idx:
                 details.append({
-                    "date": format_local_datetime(p.payment_date, "%Y-%m-%d %H:%M:%S") or "",
+                    "date": format_local_datetime(event_at, "%Y-%m-%d %H:%M:%S") or "",
                     "visit_id": p.visit_id,
+                    "refund_id": refund.id if refund else None,
                     "patient_name": _mask_patient_name(v.patient.name if v.patient else "", finance_view),
                     "student_id": "" if finance_view else (v.patient.student_id if v.patient else ""),
                     "doctor_name": v.doctor.real_name if getattr(v, "doctor", None) else "",
@@ -2289,12 +2290,12 @@ def export_revenue_stats():
     total_profit = 0.0
 
     finance_view = _current_user_is_finance()
-    for p in payments:
+    for event_at, p, refund in revenue_events(payments, start, end, doctor_id, nurse_id):
         v = p.visit
         if v is None:
             continue
         weights = weights_by_visit.get(v.id, {})
-        breakdown = allocate_revenue(
+        breakdown = refund_breakdown(refund) if refund else allocate_revenue(
             p.amount,
             v.consultation_fee,
             weights,
@@ -2320,13 +2321,13 @@ def export_revenue_stats():
 
         ws.append(
             [
-                safe_text(format_local_datetime(p.payment_date, "%Y-%m-%d %H:%M:%S") or ""),
+                safe_text(format_local_datetime(event_at, "%Y-%m-%d %H:%M:%S") or ""),
                 v.id,
                 safe_text(_mask_patient_name(v.patient.name if v.patient else "", finance_view)),
                 safe_text("" if finance_view else (v.patient.student_id if v.patient else "")),
                 safe_text(v.doctor.real_name if v.doctor else ""),
                 safe_text(p.nurse.real_name if getattr(p, "nurse", None) else ""),
-                safe_text(p.payment_method or ""),
+                safe_text("退药冲减" if refund else p.payment_method or ""),
                 round(consult, 2),
                 round(drug_amt, 2),
                 round(service_amt, 2),

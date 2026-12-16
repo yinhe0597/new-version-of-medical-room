@@ -6,7 +6,7 @@ from backend.app.models import Payment, Visit, PrescriptionItem
 from backend.app.utils.decorators import role_required
 from datetime import datetime, timedelta
 from sqlalchemy import func
-from backend.app.services.revenue import allocate_revenue
+from backend.app.services.revenue import allocate_revenue, refunds_in_period, refund_breakdown
 from backend.app.services.revenue_query import fetch_revenue_weights
 from backend.app.services.time_utils import (
     local_naive_to_utc,
@@ -53,6 +53,7 @@ def finance_dashboard_summary():
         Payment.payment_date >= today_start,
         Payment.payment_date < today_end
     ).scalar() or 0.0
+    today_revenue -= sum(r.amount_cents for r in refunds_in_period(today_start, today_end)) / 100
 
     # 本月营收
     month_revenue = db.session.query(func.coalesce(func.sum(Payment.amount), 0)).filter(
@@ -60,6 +61,7 @@ def finance_dashboard_summary():
         Payment.payment_date >= month_start,
         Payment.payment_date < month_end
     ).scalar() or 0.0
+    month_revenue -= sum(r.amount_cents for r in refunds_in_period(month_start, month_end)) / 100
 
     # 本月成本
     month_cost = db.session.query(func.coalesce(func.sum(PrescriptionItem.purchase_cost), 0)).filter(
@@ -78,6 +80,7 @@ def finance_dashboard_summary():
         Payment.payment_date >= prev_month_start,
         Payment.payment_date < prev_month_end
     ).scalar() or 0.0
+    prev_month_revenue -= sum(r.amount_cents for r in refunds_in_period(prev_month_start, prev_month_end)) / 100
 
     # 本月就诊人次
     month_visit_count = db.session.query(func.count(func.distinct(Payment.visit_id))).filter(
@@ -145,6 +148,10 @@ def finance_profit_trend():
         }
     for day_str, day_visit_ids in visits_by_day.items():
         cost_by_day[day_str] = sum(cost_by_visit.get(visit_id, 0.0) for visit_id in day_visit_ids)
+
+    for refund in refunds_in_period(start_utc, end_utc):
+        day = utc_naive_to_local(refund.refunded_at).strftime('%Y-%m-%d')
+        revenue_by_day[day] = revenue_by_day.get(day, 0.0) - refund.amount_cents / 100
 
     trend = []
     for i in range(days):
@@ -227,6 +234,11 @@ def finance_revenue_by_type():
         drug_revenue += breakdown["drug"]
         service_revenue += breakdown["service"]
         consumable_revenue += breakdown["consumable"]
+
+    for refund in refunds_in_period(start, end):
+        adjustment = refund_breakdown(refund)
+        drug_revenue += adjustment["drug"]
+        consumable_revenue += adjustment["consumable"]
 
     return jsonify({
         "data": {
