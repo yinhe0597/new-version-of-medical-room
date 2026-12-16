@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Open only the required packs at checkout and reconcile reversals](docs/库存重构开发日志.md)
+
 - [Validate sealed packs and portions at prescribing and review](docs/库存重构开发日志.md)
 
 - **Inventory development branch** adds the [pack and loose stock design](docs/整散库存与自动拆零设计.md) and a tested calculation module. Legacy batches require a physical count before conversion.

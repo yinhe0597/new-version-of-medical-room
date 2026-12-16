@@ -64,3 +64,54 @@ def check_stock(lines):
         plan = plan_issue(stock, whole_packs=boxes, portions=portions, today=today)
         plans[code] = (group, plan)
     return plans
+
+
+def describe_plans(plans):
+    return {code: dict(name=group.base_name, pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
+                       pack_amount=plan.before.pack_amount, retail_amount=plan.before.retail_amount,
+                       whole_packs=plan.whole_packs, portions=plan.portions, opened_packs=plan.opened_packs,
+                       issued_units=plan.issued_units, loose_after=plan.after.loose_units,
+                       sealed_after=plan.after.sealed_packs)
+            for code, (group, plan) in plans.items()}
+
+
+def apply_stock(group, after):
+    """Guard both physical counters. Caller commits ledger and payment together."""
+    from backend.app.models import Drug
+
+    changed = DrugStockGroup.query.filter_by(group_code=group.group_code, total_units=group.total_units).update(
+        {DrugStockGroup.total_units: after.total_units}, synchronize_session="fetch")
+    sealed = Drug.query.filter_by(id=group.pack_drug_id, stock=group.pack_drug.stock).update(
+        {Drug.stock: after.sealed_packs}, synchronize_session="fetch")
+    if changed != 1 or sealed != 1:
+        raise ValueError("库存已变化，请刷新后重试")
+    if group.retail_drug:
+        group.retail_drug.stock = after.total_units // after.retail_amount
+
+
+def restore_groups(groups, units, packs, receipt, confirmed):
+    from dataclasses import replace
+
+    saved = receipt.get("stock_plan") if isinstance(receipt, dict) else None
+    if not isinstance(confirmed, dict) or set(confirmed) - set(groups):
+        raise ValueError("请核对退回的原封包装")
+    if saved is not None and (not isinstance(saved, dict) or set(saved) != set(groups)):
+        raise ValueError("原交易的库存组与当前记录不一致")
+    result = {}
+    for code, group in groups.items():
+        current = batch_stock(group)
+        whole = packs.get(code, 0)
+        if saved is not None:
+            row = saved[code]
+            expected = dict(pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
+                            pack_amount=current.pack_amount, retail_amount=current.retail_amount,
+                            whole_packs=whole, issued_units=units[code])
+            if not isinstance(row, dict) or any(row.get(k) != v for k, v in expected.items()):
+                raise ValueError("原交易的换算比例或数量已改变，请核对")
+        # Revocation is for undelivered orders. Opened packs stay loose.
+        count = confirmed.get(code, whole)
+        if type(count) is not int or not 0 <= count <= whole or (not current.retail_amount and count != whole):
+            raise ValueError("原封退回数不能超过原单整装数量，非拆零组需整装退回")
+        result[code] = replace(current, total_units=current.total_units + units[code],
+                               sealed_packs=current.sealed_packs + count)
+    return result

@@ -66,7 +66,7 @@ def lock_stock_rows(items):
     if drug_ids:
         (
             db.session.query(Drug)
-            .filter(Drug.id.in_(drug_ids))
+            .filter(Drug.id.in_(drug_ids) | Drug.stock_group_code.in_(group_codes))
             .order_by(Drug.id.asc())
             .with_for_update()
             .populate_existing()

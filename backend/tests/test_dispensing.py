@@ -79,3 +79,45 @@ class DispensingTests(unittest.TestCase):
         db.session.commit()
         self.step(visit, "verify", 400)
         self.order((self.r, 1, False), status=400)
+
+    def pay(self, *rows):
+        visit = self.order(*rows)
+        self.step(visit, "verify")
+        return visit, self.step(visit, "execute")
+
+    def test_charged_by_portion_and_reversed_without_resealing(self):
+        visit, result = self.pay((self.r, 3, False))
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (17, 1, 17))
+        receipt = json.loads(Payment.query.one().receipt_snapshot)
+        self.assertEqual(receipt["stock_plan"][self.g.group_code]["opened_packs"], 1)
+        self.assertEqual(float(result["amount"]), round(3.6 + float(db.session.get(Visit, visit).consultation_fee or 0), 2))
+        self.step(visit, "revoke", reason="已拆未发")
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (20, 1, 20))
+        self.step(visit, "revoke", 400, reason="重复")
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit).count(), 2)
+
+    def test_mixed_reversal_after_another_issue(self):
+        vid, _ = self.pay((self.r, 2, False), (self.p, 1, False))
+        self.pay((self.r, 5, False))
+        self.step(vid, "revoke", 400, reason="错误数量", confirmed_sealed_packs={self.g.group_code: 2})
+        self.step(vid, "revoke", reason="退一盒", confirmed_sealed_packs={self.g.group_code: 1})
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (15, 1, 15))
+
+    def test_two_approved_orders_cannot_spend_same_stock(self):
+        first, second = [self.order((self.p, 2, False)) for _ in range(2)]
+        for vid in (first, second):
+            self.step(vid, "verify")
+        self.step(first, "execute")
+        self.step(second, "execute", 400)
+        self.step(first, "execute", 400)
+        self.assertEqual(Payment.query.count(), 1)
+        self.assertEqual(self.g.total_units, 0)
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=second).count(), 0)
+
+    def test_no_repack_at_payment(self):
+        vid = self.order((self.p, 1, False))
+        self.step(vid, "verify")
+        self.p.stock = 0
+        db.session.commit()
+        self.step(vid, "execute", 400)
+        self.assertEqual(Payment.query.count(), 0)
