@@ -29,6 +29,7 @@ from sqlalchemy import (
     DateTime,
     Double,
     Float,
+    BigInteger,
     Integer,
     String,
     Text,
@@ -517,6 +518,8 @@ def _type_compatible(
             and isinstance(expected_length, int)
             and actual_length >= expected_length
         )
+    if isinstance(expected, BigInteger):
+        return actual_name == "bigint" and not getattr(actual, "unsigned", False)
     if isinstance(expected, Integer):
         return actual_name in {"integer", "int"} and not getattr(
             actual, "unsigned", False

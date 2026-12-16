@@ -25,6 +25,7 @@
           <el-icon><FirstAidKit /></el-icon>
           <span>药品管理</span>
         </el-menu-item>
+        <el-menu-item index="/nurse/returns">退药隔离台账</el-menu-item>
         <el-menu-item index="/nurse/statistics">
           <el-icon><DataLine /></el-icon>
           <span>统计报表</span>

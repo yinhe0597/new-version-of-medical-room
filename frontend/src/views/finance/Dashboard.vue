@@ -13,6 +13,7 @@
           <el-icon><DataLine /></el-icon>
           <span>财务看板</span>
         </el-menu-item>
+        <el-menu-item index="/finance/returns">退药隔离台账</el-menu-item>
         <el-menu-item index="/finance/statistics">
           <el-icon><Coin /></el-icon>
           <span>营收统计报表</span>

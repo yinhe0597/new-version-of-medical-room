@@ -240,6 +240,21 @@ class TextTemplate(db.Model):
     def __repr__(self):
         return f'<TextTemplate {self.id}>'
 
+class PatientReturn(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    visit_id = db.Column(db.Integer, db.ForeignKey("visit.id"), nullable=False)
+    registered_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    registered_at = db.Column(db.DateTime, nullable=False)
+    reason = db.Column(db.String(200), nullable=False)
+    items = db.Column(db.Text, nullable=False)
+    amount_cents = db.Column(db.BigInteger, nullable=False)
+    state = db.Column(db.String(16), nullable=False)
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+    reviewed_at = db.Column(db.DateTime)
+    review_note = db.Column(db.String(200))
+    visit = db.relationship("Visit")
+
+
 class Payment(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     visit_id = db.Column(db.Integer, db.ForeignKey('visit.id'), unique=True)

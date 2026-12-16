@@ -572,3 +572,27 @@ class DispensingTests(unittest.TestCase):
         change(supply, "confirm", 1)
         self.assertEqual(supply.stock, 2)
         self.order((supply, 1, False), status=400)
+
+    def test_patient_return_quarantine(self):
+        vid = self.order((self.r, 3, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", defer_delivery=True)
+        payload = dict(visit_id=vid, reason="模拟隔离", items=[])
+        self.post("nurse/returns", payload, 400)
+        self.step(vid, "deliver")
+        line = db.session.get(Visit, vid).items.one()
+        payload["items"] = [dict(item_id=line.id, quantity=2, returned=0)]
+        self.post("nurse/returns", dict(payload, items=payload["items"] * 2), 400)
+        result = self.post("nurse/returns", payload, 201)
+        self.assertEqual(result["amount_cents"], 240)
+        self.post("nurse/returns", payload, 409)
+        payload["items"][0]["returned"] = 2
+        self.post("nurse/returns", payload, 400)
+        path = f"admin/returns/{result['id']}/review"
+        self.post(path, dict(approve=True), 403, role="nurse")
+        self.post(path, dict(approve=False, note="待核对"))
+        self.post(path, dict(approve=True, note="已核对"))
+        self.post(path, dict(approve=True), 409)
+        self.assertEqual((self.g.total_units, self.p.stock), (17, 1))
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=vid).count(), 1)
+        self.assertEqual(Payment.query.one().status, "completed")

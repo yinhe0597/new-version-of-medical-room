@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Quarantine partial patient returns and record administrator reviews](docs/库存重构开发日志.md)
+
 - [Freeze supplier returns and record physical handover](docs/库存重构开发日志.md)
 
 - [Verify batch identity and confirm expiry-first split pricing](docs/库存重构开发日志.md)

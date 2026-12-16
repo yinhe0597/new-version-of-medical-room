@@ -21,6 +21,7 @@
           <el-icon><Avatar /></el-icon>
           <span>人员档案管理</span>
         </el-menu-item>
+        <el-menu-item index="/admin/returns">退药隔离台账</el-menu-item>
         <el-menu-item index="/admin/statistics">
           <el-icon><DataLine /></el-icon>
           <span>统计报表</span>

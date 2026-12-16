@@ -105,6 +105,10 @@ const routes = [
         component: () => import('@/views/nurse/DrugManagement.vue')
       },
       {
+        path: 'returns',
+        component: () => import('@/views/PatientReturns.vue')
+      },
+      {
         path: 'statistics',
         name: 'NurseStatistics',
         component: () => import('@/views/nurse/Statistics.vue')
@@ -142,6 +146,10 @@ const routes = [
         path: 'patients',
         name: 'PatientManagement',
         component: () => import('@/views/admin/PatientManagement.vue')
+      },
+      {
+        path: 'returns',
+        component: () => import('@/views/PatientReturns.vue')
       },
       {
         path: 'statistics',
@@ -182,6 +190,10 @@ const routes = [
         path: 'dashboard',
         name: 'FinanceHome',
         component: () => import('@/views/finance/FinanceDashboard.vue')
+      },
+      {
+        path: 'returns',
+        component: () => import('@/views/PatientReturns.vue')
       },
       {
         path: 'statistics',

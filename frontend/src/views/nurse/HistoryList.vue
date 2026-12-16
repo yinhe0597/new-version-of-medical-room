@@ -160,6 +160,8 @@
       </div>
 
       <template #footer>
+        <el-button v-if="currentRow?.delivery_state === 'delivered'" type="warning"
+          @click="$router.push({ path: '/nurse/returns', query: { visit: currentRow.visit_id } })">登记退药</el-button>
         <el-button
           v-if="currentRow?.delivery_state === 'waiting'"
           type="danger"
