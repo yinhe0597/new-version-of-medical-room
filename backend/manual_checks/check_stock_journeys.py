@@ -145,7 +145,13 @@ class Trial:
             matches = [r for r in candidates if r["batch_no"] == seq and r["type"] == 3]
             check([(r["id"], r["stock"], r["expiry_date"]) for r in matches],
                   [(material_id, pieces, expiry)], "nurse selection")
-            self.api(path + "/service-items", dict(drug_id=matches[0]["id"], quantity=quantity), 201)
+            edits = path + "/service-items"
+            self.api(edits, dict(drug_id=material_id, quantity=pieces + 1), 400)
+            added = self.api(edits, dict(drug_id=matches[0]["id"], quantity=1), 201)
+            target = edits + "/" + str(added["item_id"])
+            self.api(target, dict(quantity=pieces + 1), 400, "PUT")
+            self.api(target, dict(quantity=quantity), method="PUT")
+            self.stats["oversized_rejected"] += 2
             self.stats["nurse_supplies"] += 1
         service_fee = 0
         if index % 4 == 2:
@@ -156,6 +162,8 @@ class Trial:
             self.stats["services"] += 1
         verified = self.api(path)
         check(verified["status"], "nurse_verified", "verify")
+        check(cents(verified["total_amount"]), fee + boxes * pack_price + portions * loose_price
+              + mat_price * quantity + service_fee, "post-edit amount")
         if index % 8 == 3:
             mid = next(row["item_id"] for row in verified["items"] if row["type"] == 3)
             mat_price -= 5

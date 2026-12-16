@@ -346,3 +346,40 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["id"], rows[0]["batch_no"], rows[0]["expiry_date"], rows[0]["stock"]),
                          (supply.id, "C1", self.payload["expiry_date"], 3))
+
+    def test_nurse_added_supply_cannot_exceed_balance_or_expiry(self):
+        supply = self.supply()
+        vid = self.order((self.p, 1, False), (supply, 2, False))
+        self.step(vid, "verify")
+        self.step(vid, "service-items", 400, drug_id=supply.id, quantity=2)
+        supply.expiry_date = local_now().date() - timedelta(days=1)
+        db.session.commit()
+        self.step(vid, "service-items", 400, drug_id=supply.id, quantity=1)
+        self.assertEqual(len(list(db.session.get(Visit, vid).items)), 2)
+        self.assertEqual((supply.stock, Payment.query.count()), (3, 0))
+
+    def test_quantity_change_replaces_one_line_without_overselling(self):
+        supply = self.supply(stock=5)
+        vid = self.order((self.p, 1, False), (supply, 2, False))
+        self.step(vid, "verify")
+        line = self.step(vid, "service-items", 201, drug_id=supply.id, quantity=1)
+        url = f"/api/nurse/visits/{vid}/service-items/{line['item_id']}"
+        def update(qty):
+            return self.client.put(url, json={"quantity": qty}, headers=self.headers["nurse"]).status_code
+        self.assertEqual(update(4), 400)
+        self.assertEqual(update(3), 200)
+        self.assertEqual((supply.stock, Payment.query.count()), (5, 0))
+        self.step(vid, "execute")
+        self.assertEqual((supply.stock, Payment.query.count()), (0, 1))
+
+    def test_expired_consumable_cannot_be_increased(self):
+        supply = self.supply()
+        vid = self.order((supply, 1, False))
+        self.step(vid, "verify")
+        supply.expiry_date = local_now().date() - timedelta(days=1)
+        db.session.commit()
+        line = list(db.session.get(Visit, vid).items)[0]
+        url = f"/api/nurse/visits/{vid}/service-items/{line.id}"
+        response = self.client.put(url, json={"quantity": 2}, headers=self.headers["nurse"])
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual((line.quantity, supply.stock), (1, 3))

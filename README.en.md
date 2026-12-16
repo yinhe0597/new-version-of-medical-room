@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Validate cumulative consumable demand at addition and quantity edits](docs/库存重构开发日志.md)
+
 - [Search registered batches and show consumable availability before selection](docs/库存重构开发日志.md)
 
 - [Enable retail on pack-only batches and filter by actual sale variants](docs/库存重构开发日志.md)

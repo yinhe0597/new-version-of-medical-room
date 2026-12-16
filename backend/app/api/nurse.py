@@ -1,7 +1,9 @@
 from flask import request, jsonify, send_file, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
-from backend.app.services.dispensing import apply_stock, batch_stock, check_stock, describe_plans, restore_groups, sale_candidates
+from backend.app.services.dispensing import (
+    apply_stock, batch_stock, check_stock, check_supply_change, describe_plans, restore_groups, sale_candidates,
+)
 from backend.app.api import bp
 from backend.app.models import (
     Drug,
@@ -1598,6 +1600,11 @@ def add_service_item(visit_id):
     if drug.type not in (2, 3):
         return jsonify({"msg": "Only service/consumable items (type=2/3) can be added by nurse"}), 400
 
+    try:
+        check_supply_change(visit, drug, quantity)
+    except ValueError as exc:
+        return jsonify({"msg": str(exc)}), 400
+
     user_id = get_jwt_identity()
     now = utcnow()
 
@@ -1692,6 +1699,11 @@ def update_service_item(visit_id, item_id):
 
     user_id = get_jwt_identity()
     now = utcnow()
+    try:
+        check_supply_change(visit, item.drug, quantity, replacing_id=item.id)
+    except ValueError as exc:
+        return jsonify({"msg": str(exc)}), 400
+
     old_quantity = item.quantity
     old_amount = item.amount
 

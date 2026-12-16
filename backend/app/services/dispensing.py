@@ -83,6 +83,14 @@ def check_stock(lines):
     return plans
 
 
+def check_supply_change(visit, drug, quantity, replacing_id=None):
+    """Check all lines sharing this consumable lot, counting a replacement only once."""
+    if drug.type == 3:
+        other = sum(line.quantity for line in visit.items
+                    if line.drug_id == drug.id and line.id != replacing_id)
+        check_stock([(drug, other + quantity, False)])
+
+
 def describe_plans(plans):
     return {code: dict(name=group.base_name, batch_no=group.batch_no, unit_name=group.unit_name,
                        pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
