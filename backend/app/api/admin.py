@@ -1218,6 +1218,8 @@ def create_drug():
 @serialized_stock_mutation
 def update_drug(id):
     drug = Drug.query.filter_by(id=id).with_for_update().first_or_404()
+    if drug.supplier_hold:
+        return jsonify({"msg": "该批次退供冻结中"}), 409
     if drug.variant_type == "transferred":
         return jsonify({"msg": "已转出记录仅供历史查询"}), 400
     data = request.get_json() or {}
@@ -1402,6 +1404,8 @@ def drug_inbound(drug_id):
 @serialized_stock_mutation
 def delete_drug(id):
     drug = Drug.query.filter_by(id=id).with_for_update().first_or_404()
+    if drug.supplier_hold:
+        return jsonify({"msg": "该批次退供冻结中"}), 409
     if drug.variant_type == "transferred":
         return jsonify({"msg": "已转出记录仅供历史查询"}), 400
     if drug.stock_group_code:
@@ -1810,7 +1814,7 @@ def smart_inventory():
             *merge_fields,
             func.count(Drug.id).label('count')
         ).filter(
-            Drug.stock_group_code.is_(None)
+            Drug.stock_group_code.is_(None), Drug.supplier_hold == 0
         ).group_by(*merge_fields).having(func.count(Drug.id) > 1).all()
 
         merge_candidates = []
@@ -1819,6 +1823,7 @@ def smart_inventory():
         for dup in duplicates_query:
             filters = [
                 Drug.stock_group_code.is_(None),
+                Drug.supplier_hold == 0,
                 Drug.type == dup.type,
                 Drug.name == dup.name,
                 Drug.specification == dup.specification,

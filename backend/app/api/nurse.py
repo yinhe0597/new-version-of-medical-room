@@ -406,7 +406,7 @@ def link_inventory():
     expiry = data.get("expiry_date")
     if (not isinstance(batch, str) or not batch.strip() or len(batch) > 50 or not isinstance(expiry, str)
             or not expiry.strip() or len(rows) != len(ids)
-            or any(row.type != 1 or row.status != 1
+            or any(row.type != 1 or row.status != 1 or row.supplier_hold
                    or (row.batch_no and row.batch_no != batch)
                    or (row.expiry_date and row.expiry_date.isoformat() != expiry)
                    for row in rows)):
@@ -701,6 +701,64 @@ def _register_batch(data, name, batch_no, inbound_qty, user_id, sources=()):
     if retail_drug is not None:
         resp["retail_drug_id"] = retail_drug.id
     return jsonify({"data": resp}), 201
+
+@bp.route('/nurse/supplier-return', methods=['POST'])
+@role_required('nurse')
+@serialized_stock_mutation
+def supplier_return():
+    data = request.get_json()
+    if not isinstance(data, dict) or type(data.get("drug_id")) is not int:
+        return jsonify({"msg": "请选择退供批次"}), 400
+    row = Drug.query.filter_by(id=data["drug_id"]).with_for_update().populate_existing().first_or_404()
+    if type(data.get("version")) is not int or data["version"] != row.version:
+        return jsonify({"msg": "库存已变化，请刷新核对"}), 409
+    action, qty, reason = data.get("action"), data.get("quantity"), data.get("reason")
+    if (row.type not in (1, 3) or row.variant_type in ("retail", "transferred")
+            or action not in ("freeze", "release", "confirm") or type(qty) is not int or qty < 1
+            or not isinstance(reason, str) or not reason.strip() or len(reason) > 150):
+        return jsonify({"msg": "请核对退供单位、数量与原因"}), 400
+    actor = int(get_jwt_identity())
+    free, conflicts = availability([row])
+    if action == "freeze":
+        if row.supplier_hold or qty > free[row.id]:
+            return jsonify({"msg": "已有冻结或可退库存不足"}), 400
+        row.supplier_hold = qty
+    else:
+        if qty != row.supplier_hold:
+            return jsonify({"msg": "请核对当前冻结数量"}), 400
+        if action == "confirm":
+            if row.id in conflicts or qty > row.stock:
+                return jsonify({"msg": "实存与占用冲突，请先复盘"}), 400
+            if row.stock_group_code:
+                group = DrugStockGroup.query.filter_by(group_code=row.stock_group_code).with_for_update().one()
+                if row.id != group.pack_drug_id:
+                    return jsonify({"msg": "只允许退供原封包装"}), 400
+                try:
+                    before = batch_stock(group)
+                    after = replace(before, total_units=before.total_units - qty * before.pack_amount,
+                                    sealed_packs=before.sealed_packs - qty)
+                except ValueError as exc:
+                    return jsonify({"msg": str(exc)}), 400
+            else:
+                db.session.add(InventoryRecord(drug_id=row.id, nurse_id=actor, old_stock=row.stock,
+                                               new_stock=row.stock - qty, operation_type="supplier_return",
+                                               remark=_inventory_remark("确认退供 " + reason)))
+                row.stock -= qty
+        row.supplier_hold = 0
+    db.session.add(OperationLog(user_id=actor, target_type="drug", target_id=row.id,
+                                action_type="supplier_" + action, summary=f"退供 {row.batch_no} × {qty}",
+                                details=json.dumps(dict(reason=reason, quantity=qty, version=data["version"]),
+                                                   ensure_ascii=False)))
+    if action == "confirm" and row.stock_group_code:
+        try:
+            _save_group_counts(group, after, "supplier_return", "确认退供 " + reason)
+        except ValueError as exc:
+            db.session.rollback()
+            return jsonify({"msg": str(exc)}), 409
+    else:
+        db.session.commit()
+    return jsonify({"msg": "退供状态已更新"})
+
 
 @bp.route('/nurse/inventory', methods=['POST'])
 @role_required('nurse')
@@ -2226,6 +2284,7 @@ def list_drugs():
             "unit": drug.unit,
             "price": drug.price,
             "stock": drug.stock,
+            "supplier_hold": drug.supplier_hold,
             "available_stock": free[drug.id],
             "hold_conflict": drug.id in conflicts,
             "batch_no": drug.batch_no,

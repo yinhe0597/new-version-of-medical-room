@@ -70,6 +70,17 @@
                 </el-tag>
               </template>
             </el-table-column>
+            <el-table-column label="供应商退货" min-width="176">
+              <template #default="{ row }">
+                <template v-if="row.supplier_hold">
+                  冻结 {{ row.supplier_hold }} {{ row.unit }}
+                  <el-button type="warning" link @click="supplierReturn(row, 'release')">解冻</el-button>
+                  <el-button type="danger" link :disabled="row.hold_conflict" @click="supplierReturn(row, 'confirm')">确认退供</el-button>
+                </template>
+                <el-button v-else-if="[1, 3].includes(row.type) && !['retail', 'transferred'].includes(row.variant_type)"
+                  link :disabled="!row.available_stock" @click="supplierReturn(row, 'freeze')">冻结退供</el-button>
+              </template>
+            </el-table-column>
             <el-table-column label="操作" width="250" fixed="right">
               <template #default="scope">
                 <el-button v-if="scope.row.type === 1 && (!scope.row.variant_type || (scope.row.variant_type === 'pack' && !scope.row.group_retail_amount))"
@@ -704,6 +715,30 @@ const expectedStock = row => ({
   expected_packs: row.group_sealed_packs,
   expected_units: row.group_total_units
 })
+
+const supplierReturn = async (row, action) => {
+  const title = { freeze: '冻结退供', release: '解除退供冻结', confirm: '确认已交接并扣减库存' }[action]
+  const batch = [row.name, row.specification, row.batch_no].filter(Boolean).join(' · ')
+  try {
+    let quantity = row.supplier_hold
+    if (action === 'freeze') {
+      const input = await ElMessageBox.prompt(batch + '，最多可冻结 ' + row.available_stock + row.unit, title, {
+        inputValidator: val => /^[1-9]\d*$/.test(val) && Number(val) <= row.available_stock || '请输入可用范围内的正整数'
+      })
+      quantity = Number(input.value)
+    }
+    const { value } = await ElMessageBox.prompt(batch + ' × ' + quantity + row.unit + '，请输入原因或退货单号', title, {
+      inputValidator: val => Boolean(val?.trim()) && val.length <= 150 || '请填写 1 至 150 字'
+    })
+    await request.post('/nurse/supplier-return', {
+      action, quantity, drug_id: row.id, version: row.version, reason: value.trim()
+    })
+    ElMessage.success('退供状态已更新')
+    await fetchDrugs()
+  } catch (error) {
+    if (!['cancel', 'close'].includes(error)) ElMessage.error(error.msg || '请刷新库存后重试')
+  }
+}
 
 const refill = async (row) => {
   if (!row.expiry_date) return ElMessage.warning('请先在联合盘点中补录有效期')
