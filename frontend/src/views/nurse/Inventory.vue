@@ -81,11 +81,13 @@
                   link :disabled="!row.available_stock" @click="supplierReturn(row, 'freeze')">冻结退供</el-button>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="250" fixed="right">
+            <el-table-column label="操作" width="340" fixed="right">
               <template #default="scope">
                 <el-button v-if="scope.row.type === 1 && (!scope.row.variant_type || (scope.row.variant_type === 'pack' && !scope.row.group_retail_amount))"
                   size="small" @click="openLink(scope.row)">关联拆零</el-button>
                 <el-button v-if="scope.row.variant_type === 'pack'" size="small" @click="refill(scope.row)">补货</el-button>
+                <el-button v-if="[1, 3].includes(scope.row.type)" size="small" :disabled="!scope.row.available_stock"
+                  @click="issues.open(scope.row)">借用/领用</el-button>
                 <el-button type="primary" size="small" @click="openInventoryDialog(scope.row)">
                   盘点
                 </el-button>
@@ -103,6 +105,10 @@
             />
           </div>
         </el-card>
+      </el-tab-pane>
+
+      <el-tab-pane label="内部借用与领用" name="internal">
+        <InternalIssues ref="issues" @updated="fetchDrugs" />
       </el-tab-pane>
 
       <!-- 盘点记录标签页 -->
@@ -489,6 +495,7 @@
   </template>
 
 <script setup>
+import InternalIssues from '@/components/InternalIssues.vue'
 import { computed, ref, onMounted, watch } from 'vue'
 import { Search, Cpu } from '@element-plus/icons-vue'
 import { ElMessage, ElLoading, ElMessageBox } from 'element-plus'
@@ -496,6 +503,7 @@ import request from '@/api/request'
 import DrugEntry from '@/components/DrugEntry.vue'
 import { calcGroupTotalUnits } from '@/utils/inventoryCalc'
 
+const issues = ref(null)
 const activeTab = ref('inventory')
 
 // Inventory Tab
@@ -977,6 +985,7 @@ const getMonthlySummaries = ({ columns, data }) => {
 }
 
 watch(activeTab, (newTab) => {
+  if (newTab === 'internal') issues.value?.load()
   if (newTab === 'records') {
     fetchRecords()
   } else if (newTab === 'monthly') {

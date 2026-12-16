@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Track internal loans, partial returns and department use](docs/库存重构开发日志.md)
+
 - [Record verified refunds and delegate confirmation to individual nurses](docs/库存重构开发日志.md)
 
 - [Quarantine partial patient returns and record administrator reviews](docs/库存重构开发日志.md)

@@ -278,6 +278,25 @@ class Payment(db.Model):
     def __repr__(self):
         return f'<Payment {self.id}>'
 
+class InternalIssue(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    drug_id = db.Column(db.Integer, db.ForeignKey("drug.id"), nullable=False)
+    nurse_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
+    department = db.Column(db.String(80), nullable=False)
+    recipient = db.Column(db.String(80), nullable=False)
+    kind = db.Column(db.String(12), nullable=False)
+    quantity = db.Column(db.Integer, nullable=False)
+    returned = db.Column(db.Integer, nullable=False)
+    consumed = db.Column(db.Integer, nullable=False)
+    unit_cost = db.Column(db.Double, nullable=False)
+    drug = db.relationship("Drug")
+
+    @property
+    def remaining(self):
+        return self.quantity - self.returned - self.consumed
+
+
 class InventoryRecord(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     drug_id = db.Column(db.Integer, db.ForeignKey('drug.id'))

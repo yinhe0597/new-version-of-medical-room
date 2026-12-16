@@ -5,7 +5,7 @@ from backend.app.services.stock_lock import refill_request
 from backend.app.api import bp
 from backend.app.models import (
     User, Drug, DrugStockGroup, Payment, Visit, PrescriptionItem, Patient, InventoryRecord,
-    DailyStockSnapshot, OperationLog, ParkedVisit,
+    DailyStockSnapshot, OperationLog, ParkedVisit, InternalIssue,
     INVENTORY_OPERATION_ADJUSTMENT, INVENTORY_OPERATION_INBOUND, INVENTORY_OPERATION_MERGE,
 )
 from backend.app.utils.decorators import role_required
@@ -1218,6 +1218,12 @@ def create_drug():
 @serialized_stock_mutation
 def update_drug(id):
     drug = Drug.query.filter_by(id=id).with_for_update().first_or_404()
+    if InternalIssue.query.filter_by(drug_id=id).first():
+        fields = request.get_json() or {}
+        for field in ("name", "batch_no", "unit", "specification", "type", "expiry_date"):
+            value = getattr(drug, field)
+            if field in fields and str(fields[field] or "") != str(value or ""):
+                return jsonify(msg="存在内部领用或借用记录，禁止更改批次身份"), 409
     if drug.supplier_hold:
         return jsonify({"msg": "该批次退供冻结中"}), 409
     if drug.variant_type == "transferred":
@@ -1404,6 +1410,8 @@ def drug_inbound(drug_id):
 @serialized_stock_mutation
 def delete_drug(id):
     drug = Drug.query.filter_by(id=id).with_for_update().first_or_404()
+    if InternalIssue.query.filter_by(drug_id=id).first():
+        return jsonify(msg="已有内部借用或领用记录，不能删除"), 409
     if drug.supplier_hold:
         return jsonify({"msg": "该批次退供冻结中"}), 409
     if drug.variant_type == "transferred":
@@ -1814,6 +1822,7 @@ def smart_inventory():
             *merge_fields,
             func.count(Drug.id).label('count')
         ).filter(
+            ~Drug.id.in_(db.select(InternalIssue.drug_id)),
             Drug.stock_group_code.is_(None), Drug.supplier_hold == 0
         ).group_by(*merge_fields).having(func.count(Drug.id) > 1).all()
 
@@ -1823,6 +1832,7 @@ def smart_inventory():
         for dup in duplicates_query:
             filters = [
                 Drug.stock_group_code.is_(None),
+                ~Drug.id.in_(db.select(InternalIssue.drug_id)),
                 Drug.supplier_hold == 0,
                 Drug.type == dup.type,
                 Drug.name == dup.name,

@@ -7,7 +7,7 @@ from backend.app.services.dispensing import (
 )
 from backend.app.api import bp
 from backend.app.models import (
-    Drug,
+    InternalIssue, Drug,
     DrugStockGroup,
     InventoryRecord,
     DiagnosisDict,
@@ -401,6 +401,9 @@ def link_inventory():
     if any(type(key) is not int for key in ids) or len(ids) != len(set(ids)):
         return jsonify({"msg": "整散记录无效"}), 400
     rows = Drug.query.filter(Drug.id.in_(ids)).order_by(Drug.id).with_for_update().all()
+    if InternalIssue.query.filter(InternalIssue.drug_id.in_(ids),
+                                  InternalIssue.quantity > InternalIssue.consumed + InternalIssue.returned).first():
+        return jsonify(msg="尚有内部借用未结清"), 409
     sources = {row.id: row for row in rows}
     batch = data.get("batch_no")
     expiry = data.get("expiry_date")
@@ -701,6 +704,108 @@ def _register_batch(data, name, batch_no, inbound_qty, user_id, sources=()):
     if retail_drug is not None:
         resp["retail_drug_id"] = retail_drug.id
     return jsonify({"data": resp}), 201
+
+
+@bp.get("/nurse/internal-issues")
+@role_required(["nurse", "admin"])
+def internal_history():
+    query = InternalIssue.query.options(db.joinedload(InternalIssue.drug))
+    if request.args.get("open") == "1":
+        query = query.filter(InternalIssue.quantity > InternalIssue.returned + InternalIssue.consumed)
+    page = query.order_by(InternalIssue.id.desc()).paginate(per_page=30, error_out=False)
+    return jsonify(data=dict(total=page.total, rows=[
+        dict(id=x.id, name=x.drug.name, batch=x.drug.batch_no, specification=x.drug.specification,
+             department=x.department, recipient=x.recipient, created_at=_format_local_dt(x.created_at),
+             quantity=x.quantity, returned=x.returned, consumed=x.consumed, remaining=x.remaining,
+             kind=x.kind, cost=round(x.consumed * x.unit_cost, 2)) for x in page.items]))
+
+
+@bp.post("/nurse/internal-issues")
+@bp.post("/nurse/internal-issues/<int:key>")
+@role_required("nurse")
+@serialized_stock_mutation
+def internal_issue(key=None):
+    data = request.get_json()
+    if not isinstance(data, dict) or type(data.get("quantity")) is not int or data["quantity"] <= 0:
+        return jsonify(msg="请输入正整数数量"), 400
+    quantity = data["quantity"]
+    actor = int(get_jwt_identity())
+    if key is None:
+        action = data.get("kind")
+        if (action not in ("loan", "issue") or type(data.get("drug_id")) is not int
+                or any(not isinstance(data.get(k), str) or not 0 < len(data[k].strip()) <= 80
+                       for k in ("department", "recipient"))):
+            return jsonify(msg="请选择批次、用途并填写科室和经办人"), 400
+        drug_id = data["drug_id"]
+    else:
+        action = data.get("action")
+        record = InternalIssue.query.filter_by(id=key).with_for_update().populate_existing().first_or_404()
+        if (not record.remaining or type(data.get("remaining")) is not int
+                or data["remaining"] != record.remaining):
+            return jsonify(msg="借用余额已变化，请刷新"), 409
+        if action not in ("return", "consume") or quantity > record.remaining:
+            return jsonify(msg="请核对未还数量"), 400
+        drug_id = record.drug_id
+
+    drug = Drug.query.filter_by(id=drug_id).with_for_update().populate_existing().first_or_404()
+    if drug.type not in (1, 3) or drug.variant_type == "transferred":
+        return jsonify(msg="只支持在库药品和耗材"), 400
+    group = None
+    if drug.stock_group_code:
+        group = DrugStockGroup.query.filter_by(group_code=drug.stock_group_code).with_for_update().one()
+    primary = group.pack_drug if group else drug
+    try:
+        if key is None:
+            if type(data.get("version")) is not int or data["version"] != primary.version:
+                return jsonify(msg="库存已变化，请刷新"), 409
+            plans = check_stock([(drug, quantity, False)])
+            cost = float(primary.purchase_price or 0)
+            if group:
+                after = plans[group.group_code][1].after
+                cost = cost * drug.unit_amount / group.pack_amount
+            record = InternalIssue(drug_id=drug.id, nurse_id=actor, kind=action, created_at=utcnow(),
+                                   department=data["department"].strip(), recipient=data["recipient"].strip(),
+                                   quantity=quantity, returned=0, consumed=quantity if action == "issue" else 0,
+                                   unit_cost=cost)
+            db.session.add(record)
+            db.session.flush()
+        elif action == "return":
+            if (data.get("checked") is not True or drug.status != 1 or primary.status != 1
+                    or (drug.expiry_date and drug.expiry_date < local_now().date())):
+                return jsonify(msg="请核对批次、效期、包装和可用状态，异常物品不得回库"), 400
+            if group:
+                current = batch_stock(group)
+                if not current.expiry_date or drug.id not in (group.pack_drug_id, group.retail_drug_id):
+                    raise ValueError("请核实原批次和效期")
+                sealed = quantity if drug.id == group.pack_drug_id else 0
+                after = replace(current, total_units=current.total_units + drug.unit_amount * quantity,
+                                sealed_packs=current.sealed_packs + sealed)
+            record.returned += quantity
+        else:
+            record.consumed += quantity
+
+        remark = f"内部 {action} #{record.id} × {quantity}"
+        db.session.add(OperationLog(user_id=actor, action_type="internal_" + action, target_type="internal_issue",
+                                    target_id=record.id, summary=remark))
+        if action == "consume":
+            db.session.commit()
+        elif group:
+            if after.total_units > _MAX_STOCK_VALUE:
+                raise ValueError("库存超过上限")
+            _save_group_counts(group, after, "internal_" + action, remark)
+        else:
+            old = drug.stock
+            drug.stock += quantity if action == "return" else -quantity
+            if drug.stock > _MAX_STOCK_VALUE:
+                raise ValueError("库存超过上限")
+            db.session.add(InventoryRecord(drug_id=drug.id, nurse_id=actor, old_stock=old, new_stock=drug.stock,
+                                           operation_type="internal_" + action, remark=remark))
+            db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(msg=str(exc)), 400
+    return jsonify(data=dict(id=record.id, remaining=record.remaining)), 201 if key is None else 200
+
 
 @bp.route('/nurse/supplier-return', methods=['POST'])
 @role_required('nurse')

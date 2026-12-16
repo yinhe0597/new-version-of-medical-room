@@ -677,3 +677,36 @@ class DispensingTests(unittest.TestCase):
         self.post(f"admin/returns/{key}/review", dict(approve=True, note="已核实"))
         self.assertEqual(db.session.get(PatientReturn, key).state, "closed")
         self.assertEqual(supply.stock, 2)
+
+    def test_internal_loan_and_issue(self):
+        path = "nurse/internal-issues"
+        data = dict(drug_id=self.r.id, quantity=13, version=self.p.version, department="模拟科室",
+                    recipient="模拟经办人", kind="loan")
+        vid = self.order((self.p, 1, False))
+        self.post(path, data, 400)
+        self.step(vid, "reject", reason="模拟")
+        key = self.post(path, data, 201)["id"]
+        self.post(path, data, 409)
+        self.assertEqual((self.p.stock, self.r.stock), (0, 7))
+        close = f"{path}/{key}"
+        restore = dict(action="return", quantity=10, remaining=13, checked=True)
+        self.post(close, dict(restore, checked=False), 400)
+        self.post(close, restore)
+        self.post(close, restore, 409)
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (17, 0, 17))
+        self.post(close, dict(action="consume", quantity=4, remaining=3), 400)
+        self.post(close, dict(action="consume", quantity=3, remaining=3))
+        self.post(close, dict(action="consume", quantity=3, remaining=3), 409)
+        supply = self.supply()
+        self.post(path, dict(data, kind="issue", drug_id=supply.id, quantity=2, version=supply.version), 201)
+        rows = self.client.get("/api/" + path, headers=self.headers["nurse"]).json["data"]["rows"]
+        self.assertEqual([(x["remaining"], x["consumed"]) for x in rows], [(0, 2), (0, 3)])
+        self.assertEqual((supply.stock, self.g.total_units, Payment.query.count()), (1, 17, 0))
+
+    def test_internal_loan_locks_legacy_batch(self):
+        pack, _, link = self.legacy()
+        self.post("nurse/internal-issues", dict(drug_id=pack.id, version=pack.version, department="院内",
+                  recipient="经办", quantity=1, kind="loan"), 201)
+        self.post("nurse/inventory/link", dict(link, expected_packs=1), 409)
+        resp = self.client.delete(f"/api/admin/drugs/{pack.id}", headers=self.headers["admin"])
+        self.assertEqual(resp.status_code, 409)
