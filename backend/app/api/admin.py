@@ -10,6 +10,7 @@ from backend.app.models import (
 )
 from backend.app.utils.decorators import role_required
 from backend.app.services.stock_lock import serialized_stock_mutation
+from backend.app.services.dispensing import availability
 from backend.app.services.revenue import allocate_revenue, revenue_events, refund_breakdown
 from backend.app.services.revenue_query import fetch_revenue_weights
 from backend.app.services.time_utils import (
@@ -1949,45 +1950,40 @@ def smart_inventory():
                 ))
             db.session.commit()
 
-        # 库存预警药品
-        query = Drug.query.filter(
-            Drug.type.in_([1, 3]),
-            Drug.status == 1,
-            Drug.stock < threshold
-        )
-        if scattered_only:
-            query = query.filter(
-                db.or_(
-                    Drug.name.like('%散%'),
-                    Drug.specification.like('%散%')
-                )
-            )
-        low_stock_drugs = query.order_by(Drug.stock.asc()).all()
-        warnings = [{"id": d.id, "name": d.name, "specification": d.specification, "stock": d.stock} for d in low_stock_drugs]
-        
-        # 有效期预警药品（阈值天数内到期）
         today = local_now().date()
         warn_date = today + timedelta(days=expiry_threshold)
-        expiry_query = Drug.query.filter(
-            Drug.type.in_([1, 3]),
-            Drug.status == 1,
-            Drug.expiry_date != None,
-            Drug.expiry_date <= warn_date
-        )
-        expiry_drugs = expiry_query.order_by(Drug.expiry_date.asc()).all()
-        expiry_warnings = []
-        for d in expiry_drugs:
-            days_remaining = (d.expiry_date - today).days
-            expiry_warnings.append({
-                "id": d.id,
-                "name": d.name,
-                "specification": d.specification,
-                "expiry_date": d.expiry_date.isoformat(),
-                "days_remaining": days_remaining,
-                "stock": d.stock,
-                "is_expired": days_remaining < 0
-            })
-        
+        rows = Drug.query.filter(Drug.type.in_([1, 3]), Drug.status == 1).order_by(Drug.id).all()
+        groups = {g.group_code: g for g in DrugStockGroup.query.options(
+            db.joinedload(DrugStockGroup.pack_drug), db.joinedload(DrugStockGroup.retail_drug))}
+        free, conflicts = availability(rows, groups)
+        warnings, expiry_warnings = [], []
+        for row in rows:
+            group = groups.get(row.stock_group_code)
+            retail = group and group.retail_drug
+            if group and row.id != (retail.id if retail and retail.status == 1 else group.pack_drug_id):
+                continue
+            info = dict(id=row.id, name=row.name, specification=row.specification, batch_no=row.batch_no)
+            if not scattered_only or (retail and row.id == retail.id and row.variant_type == "retail"):
+                count = free[row.id]
+                if (row.expiry_date and row.expiry_date < today) or (group and (
+                        not row.expiry_date or not group.pack_drug or group.pack_drug.status != 1)):
+                    count = 0
+                if count < threshold or row.id in conflicts:
+                    warnings.append(dict(info, stock=count, unit="份" if row.variant_type == "retail" else row.unit,
+                                         hold_conflict=row.id in conflicts))
+
+            # Expiry concerns physical units, including frozen stock and unsellable remainders.
+            physical = group.total_units if group else row.stock
+            if physical and row.expiry_date and row.expiry_date <= warn_date:
+                days = (row.expiry_date - today).days
+                expiry_warnings.append(dict(info, name=group.base_name if group else row.name,
+                                            specification=group.pack_drug.specification if group else row.specification,
+                                            expiry_date=row.expiry_date.isoformat(), days_remaining=days,
+                                            stock=physical, unit=group.unit_name if group else row.unit,
+                                            is_expired=days < 0))
+        warnings.sort(key=lambda x: x["stock"])
+        expiry_warnings.sort(key=lambda x: x["days_remaining"])
+
         return jsonify({
             "msg": "盘库完成",
             "data": {

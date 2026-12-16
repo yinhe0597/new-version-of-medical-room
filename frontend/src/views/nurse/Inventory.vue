@@ -274,7 +274,7 @@
                 style="width: 140px;"
               />
             </div>
-            <el-checkbox v-model="smartScatteredOnly">仅显示含“散”类目</el-checkbox>
+            <el-checkbox v-model="smartScatteredOnly">低库存仅看已关联散售规格</el-checkbox>
           </div>
           <!-- 有效期预警参数 -->
           <div v-if="showExpiryWarnings" style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin-bottom: 8px;">
@@ -344,18 +344,20 @@
           </div>
       
           <div v-if="showStockWarnings">
-            <h3 style="margin: 0 0 12px 0; font-size: 15px;">📦 库存预警清单 (库存 &lt; {{ smartThreshold }})</h3>
+            <h3 style="margin: 0 0 12px 0; font-size: 15px;">📦 库存预警清单 (扣除预留和冻结后可用量 &lt; {{ smartThreshold }})</h3>
             <el-table :data="smartResult.warnings" border stripe size="small" max-height="250" empty-text="无符合条件的预警物资">
               <el-table-column prop="name" label="名称" min-width="150" />
               <el-table-column prop="specification" label="规格" width="120" />
-              <el-table-column prop="stock" label="当前库存" width="100" align="center">
+              <el-table-column prop="batch_no" label="批号" />
+              <el-table-column prop="stock" label="可用量" width="150" align="center">
                 <template #default="scope">
-                  <span style="color: #f56c6c; font-weight: bold">{{ scope.row.stock }}</span>
+                  <span style="color: #f56c6c; font-weight: bold">{{ scope.row.stock }} {{ scope.row.unit }}</span>
+                  <span v-if="scope.row.hold_conflict"> · 请复盘</span>
                 </template>
               </el-table-column>
             </el-table>
             <div style="margin: 4px 0 16px; color: #909399; font-size: 13px;">
-              共 {{ smartResult.warnings.length }} 种物资库存低于预警值
+              共 {{ smartResult.warnings.length }} 个批次需核对库存
             </div>
           </div>
       
@@ -383,7 +385,10 @@
                   <el-tag v-else type="warning" size="small">{{ scope.row.days_remaining }} 天</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="stock" label="库存" width="80" align="center" />
+              <el-table-column prop="batch_no" label="批号" />
+              <el-table-column label="实存" width="110" align="center">
+                <template #default="{ row }">{{ row.stock }} {{ row.unit }}</template>
+              </el-table-column>
               <el-table-column label="状态" width="90" align="center">
                 <template #default="scope">
                   <el-tag v-if="scope.row.is_expired" type="danger" size="small">已过期</el-tag>
@@ -394,7 +399,7 @@
               </el-table-column>
             </el-table>
             <div style="margin-top: 4px; color: #909399; font-size: 13px;">
-              共 {{ (smartResult.expiry_warnings || []).length }} 种物资在 {{ smartExpiryThreshold }} 天内到期或已过期
+              共 {{ (smartResult.expiry_warnings || []).length }} 个批次在 {{ smartExpiryThreshold }} 天内到期或已过期
             </div>
           </div>
         </div>

@@ -710,3 +710,18 @@ class DispensingTests(unittest.TestCase):
         self.post("nurse/inventory/link", dict(link, expected_packs=1), 409)
         resp = self.client.delete(f"/api/admin/drugs/{pack.id}", headers=self.headers["admin"])
         self.assertEqual(resp.status_code, 409)
+
+    def test_smart_alerts_by_physical_group(self):
+        _, standalone, _ = self.legacy(loose=1)
+        def scan(threshold=30, only=False):
+            return self.post("admin/drugs/smart-inventory", dict(threshold=threshold, expiry_threshold=90,
+                                                                scattered_only=only))
+        alerts = scan(30, True)
+        self.assertEqual([x["id"] for x in alerts["warnings"]], [self.r.id])
+        self.assertNotIn(standalone.id, [x["id"] for x in alerts["warnings"]])
+        self.assertEqual(len(alerts["expiry_warnings"]), 1)
+        self.assertEqual(alerts["expiry_warnings"][0]["stock"], 20)
+        self.order((self.r, 17, False))
+        alerts = scan(4)
+        self.assertEqual([x["stock"] for x in alerts["warnings"] if x["batch_no"] == "Lot"], [3])
+        self.assertEqual(alerts["expiry_warnings"][0]["stock"], 20)
