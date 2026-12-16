@@ -187,6 +187,9 @@
             </el-radio-group>
           </div>
 
+          <el-checkbox v-if="visitDetail.items.some(item => item.type !== 2)" v-model="deferDelivery">
+            仅收款，稍后在历史记录中确认发药（保留库存）
+          </el-checkbox>
           <el-alert v-if="executeDisabledReason" type="warning" :closable="false" class="mb-20">
             {{ executeDisabledReason }}
           </el-alert>
@@ -194,7 +197,7 @@
           <div class="action-buttons">
             <el-button @click="goBack">取消</el-button>
             <el-button type="primary" size="large" @click="handleExecute" :loading="executing" :disabled="!canExecute">
-              确认收款并完成
+              {{ deferDelivery ? '确认收款，待发药' : '确认收款并发药' }}
             </el-button>
           </div>
         </el-card>
@@ -233,7 +236,8 @@
         <p v-if="receiptData?.original_amount">应收: ¥ {{ receiptData?.original_amount.toFixed(2) }}</p>
         <p v-if="receiptData?.original_amount">优惠类型: 职工优惠</p>
         <p>{{ receiptData?.original_amount ? '实收' : '金额' }}: ¥ {{ receiptData?.amount.toFixed(2) }}</p>
-        <p>支付方式: {{ getPaymentMethodText(paymentMethod) }}</p>
+        <p v-if="receiptData?.delivery_state === 'waiting'">已收款，待发药</p>
+          <p>支付方式: {{ getPaymentMethodText(paymentMethod) }}</p>
         <hr/>
         <p style="text-align: center">盖章有效</p>
       </div>
@@ -327,6 +331,7 @@ const visitId = route.params.visitId
 const visitDetail = ref(null)
 const loading = ref(false)
 const executing = ref(false)
+const deferDelivery = ref(false)
 const paymentMethod = ref('cash')
 const employeeDiscount = ref(false)
 const actualConsultationFee = ref(0)
@@ -578,6 +583,7 @@ const handleExecute = async () => {
   executing.value = true
   try {
     const payload = {
+      defer_delivery: deferDelivery.value,
       payment_method: paymentMethod.value,
       employee_discount: employeeDiscount.value
     }

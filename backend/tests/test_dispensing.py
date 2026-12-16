@@ -94,23 +94,23 @@ class DispensingTests(unittest.TestCase):
         self.step(visit, "verify")
         return visit, self.step(visit, "execute")
 
-    def test_charged_by_portion_and_reversed_without_resealing(self):
+    def test_charged_by_portion_and_no_direct_reversal(self):
         visit, result = self.pay((self.r, 3, False))
         self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (17, 1, 17))
         receipt = json.loads(Payment.query.one().receipt_snapshot)
         self.assertEqual(receipt["stock_plan"][self.g.group_code]["opened_packs"], 1)
         self.assertEqual(float(result["amount"]), round(3.6 + float(db.session.get(Visit, visit).consultation_fee or 0), 2))
-        self.step(visit, "revoke", reason="已拆未发")
-        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (20, 1, 20))
-        self.step(visit, "revoke", 400, reason="重复")
-        self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit).count(), 2)
+        before = (self.g.total_units, self.p.stock, self.r.stock)
+        self.step(visit, "revoke", 400, reason="已交付")
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), before)
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit).count(), 1)
 
     def test_mixed_reversal_after_another_issue(self):
         vid, _ = self.pay((self.r, 2, False), (self.p, 1, False))
         self.pay((self.r, 5, False))
         self.step(vid, "revoke", 400, reason="错误数量", confirmed_sealed_packs={self.g.group_code: 2})
-        self.step(vid, "revoke", reason="退一盒", confirmed_sealed_packs={self.g.group_code: 1})
-        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (15, 1, 15))
+        self.step(vid, "revoke", 400, reason="退一盒", confirmed_sealed_packs={self.g.group_code: 1})
+        self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (3, 0, 3))
 
     def test_two_orders_cannot_reserve_same_stock(self):
         first = self.order((self.p, 2, False))
@@ -215,8 +215,8 @@ class DispensingTests(unittest.TestCase):
         vid, _ = self.pay((self.r, 3, False))
         for value in (-1, True, 2, 1.5):
             self.step(vid, "revoke", 400, reason="核对", confirmed_sealed_packs={self.g.group_code: value})
-        self.step(vid, "revoke", reason="尚未拆封", confirmed_sealed_packs={self.g.group_code: 1})
-        self.assertEqual((self.p.stock, self.g.total_units), (2, 20))
+        self.step(vid, "revoke", 400, reason="尚未拆封", confirmed_sealed_packs={self.g.group_code: 1})
+        self.assertEqual((self.p.stock, self.g.total_units), (1, 17))
 
     def test_outbound_report_and_excel_charge_per_portion(self):
         from io import BytesIO
@@ -233,7 +233,9 @@ class DispensingTests(unittest.TestCase):
         workbook = load_workbook(BytesIO(self.client.get(path + "/export", **args).data))
         cells = list(workbook["outbound"].values)[1]
         self.assertEqual(cells[9:14], ("份", "是", 3, 2.5, 7.5))
-        self.step(vid, "revoke", reason="未发")
+        self.step(vid, "revoke", 400, reason="已交付")
+        db.session.get(Visit, vid).delivered_at -= timedelta(days=1)
+        db.session.commit()
         self.assertEqual(self.client.get(path, **args).get_json()["data"]["details"], [])
 
     def test_concurrent_checkouts_and_atomic_rollback(self):
@@ -427,3 +429,28 @@ class DispensingTests(unittest.TestCase):
         self.step(vid, "reserve")
         self.step(vid, "execute")
         self.assertEqual(self.g.total_units, 5)
+
+    def test_waiting_holds_stock_until_delivery(self):
+        vid = self.order((self.r, 15, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", defer_delivery=True)
+        self.assertEqual((self.g.total_units, self.p.stock), (20, 2))
+        self.assertFalse(InventoryRecord.query.filter_by(visit_id=vid).count())
+        self.order((self.p, 1, False), status=400)
+        self.assertIsNone(db.session.get(Visit, vid).hold_until)
+        self.step(vid, "deliver")
+        self.step(vid, "deliver", 400)
+        self.assertEqual((self.g.total_units, self.p.stock), (5, 0))
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=vid).count(), 1)
+        self.assertEqual(Payment.query.count(), 1)
+        self.assertEqual(db.session.get(Visit, vid).delivery_state, "delivered")
+
+    def test_cancel_waiting_releases_without_restock(self):
+        vid = self.order((self.p, 2, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", defer_delivery=True)
+        self.step(vid, "revoke", reason="未发已退费")
+        self.step(vid, "deliver", 400)
+        self.assertFalse(InventoryRecord.query.filter_by(visit_id=vid).count())
+        self.assertEqual((self.g.total_units, self.p.stock), (20, 2))
+        self.order((self.p, 2, False))

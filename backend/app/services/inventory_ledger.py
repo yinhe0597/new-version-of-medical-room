@@ -30,6 +30,7 @@ def backfill_revoked_inventory_movements(logger=None):
     )
     visits = Visit.query.filter(
         Visit.status == VISIT_STATUS_REVOKED,
+        Visit.delivery_state.is_(None),
         Visit.revoked_at.isnot(None),
         ~Visit.id.in_(ledger_visit_ids),
     ).all()

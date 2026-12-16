@@ -187,26 +187,12 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
         self.assertEqual(visit.status, VISIT_STATUS_COMPLETED)
         self.assertIsNotNone(Payment.query.filter_by(visit_id=visit_id).first())
 
-    def test_execute_and_revoke_write_balancing_inventory_ledger(self):
-        visit_id, _ = self._create_visit_with_item(
-            status=VISIT_STATUS_NURSE_VERIFIED,
-            quantity=2,
-        )
-        token = self._login("nurse1", "123456")
-        headers = self._auth_headers(token)
-
-        executed = self.client.post(
-            f"/api/nurse/visits/{visit_id}/execute",
-            headers=headers,
-            json={"payment_method": "cash"},
-        )
+    def test_waiting_cancellation_never_backfills_inventory_ledger(self):
+        visit_id, _ = self._create_visit_with_item(status=VISIT_STATUS_NURSE_VERIFIED, quantity=2)
+        headers = self._auth_headers(self._login("nurse1", "123456"))
+        executed = self.client.post(f"/api/nurse/visits/{visit_id}/execute", headers=headers,
+                                    json={"payment_method": "cash", "defer_delivery": True})
         self.assertEqual(executed.status_code, 200)
-        dispense = InventoryRecord.query.filter_by(
-            visit_id=visit_id,
-            operation_type=INVENTORY_OPERATION_DISPENSE,
-        ).one()
-        self.assertEqual((dispense.old_stock, dispense.new_stock), (100, 98))
-
         reason = "收费录入错误" * 50
         revoked = self.client.post(
             f"/api/nurse/visits/{visit_id}/revoke",
@@ -214,12 +200,8 @@ class NurseVisitWorkflowTestCase(unittest.TestCase):
             json={"reason": reason},
         )
         self.assertEqual(revoked.status_code, 200)
-        reversal = InventoryRecord.query.filter_by(
-            visit_id=visit_id,
-            operation_type=INVENTORY_OPERATION_REVERSAL,
-        ).one()
-        self.assertEqual((reversal.old_stock, reversal.new_stock), (98, 100))
-        self.assertLessEqual(len(reversal.remark), 200)
+        self.assertEqual(backfill_revoked_inventory_movements(), 0)
+        self.assertEqual(InventoryRecord.query.filter_by(visit_id=visit_id).count(), 0)
         self.assertEqual(db.session.get(Visit, visit_id).revoke_reason, reason)
         self.assertEqual(db.session.get(Drug, self.drug.id).stock, 100)
         payment = Payment.query.filter_by(visit_id=visit_id).one()

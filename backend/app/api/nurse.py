@@ -3,7 +3,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
 from backend.app.services.stock_lock import refill_request
 from backend.app.services.dispensing import (
-    apply_stock, available, batch_stock, check_stock, check_supply_change, describe_plans, restore_groups, sale_candidates,
+    apply_stock, available, batch_stock, check_stock, check_supply_change, describe_plans, sale_candidates,
 )
 from backend.app.api import bp
 from backend.app.models import (
@@ -26,7 +26,6 @@ from backend.app.models import (
     INVENTORY_OPERATION_ADJUSTMENT,
     INVENTORY_OPERATION_DISPENSE,
     INVENTORY_OPERATION_INBOUND,
-    INVENTORY_OPERATION_REVERSAL,
     is_visit_status_transition_allowed,
     utcnow,
 )
@@ -1029,6 +1028,7 @@ def _compute_monthly_report(start_date_str, end_date_str):
             .filter(
                 PrescriptionItem.drug_id.in_(drug_ids),
                 Visit.status == VISIT_STATUS_COMPLETED,
+                Visit.delivery_state.is_(None),
                 Payment.payment_date >= lower_bound,
                 ~PrescriptionItem.visit_id.in_(ledger_visits),
             )
@@ -1331,6 +1331,7 @@ def get_visit_detail(visit_id):
             "drug_name": drug.name if drug else "（已删除药品）",
             "type": drug.type if drug else None,
             "specification": drug.specification if drug else "",
+            "batch_no": drug.batch_no if drug else None,
             "sale_unit": "份" if drug and drug.variant_type == "retail" else (drug.unit if drug else ""),
             "conversion_rate": drug.conversion_rate if drug else 1,
             "usage": item.usage,
@@ -1360,7 +1361,7 @@ def get_visit_detail(visit_id):
         })
 
     stock_plan, stock_error = {}, None
-    if visit.status in (VISIT_STATUS_PENDING, VISIT_STATUS_NURSE_VERIFIED):
+    if visit.status in (VISIT_STATUS_PENDING, VISIT_STATUS_NURSE_VERIFIED) or visit.delivery_state == "waiting":
         try:
             stock_plan = describe_plans(check_stock(((i.drug, i.quantity, i.is_scattered) for i in items_list), visit))
         except ValueError as exc:
@@ -1397,6 +1398,7 @@ def get_visit_detail(visit_id):
             "verified_at": _format_local_dt(visit.verified_at, "%Y-%m-%d %H:%M:%S") if visit.verified_at else None,
             "rejected_by": visit.rejected_by,
             "rejected_at": _format_local_dt(visit.rejected_at, "%Y-%m-%d %H:%M:%S") if visit.rejected_at else None,
+            "delivery_state": visit.delivery_state,
             "hold_expired": bool(visit.hold_until and visit.hold_until <= utcnow()),
             "hold_until": _format_local_dt(visit.hold_until, "%Y-%m-%d %H:%M:%S") if visit.hold_until else None,
             "stock_plan": stock_plan,
@@ -1852,6 +1854,89 @@ def search_services():
 
     return jsonify({"data": data}), 200
 
+def _issue_items(visit, items, plans, user_id, movement_time):
+    visit.delivery_state = "delivered"
+    visit.delivered_by = user_id
+    visit.delivered_at = movement_time
+    group_ledger_before = {}
+    for code, (group, _) in plans.items():
+        primary_drug, _primary_amount = _stock_group_ledger_variant(group)
+        group_ledger_before[code] = (primary_drug, int(primary_drug.stock or 0))
+    ordinary_ledger_before = {}
+    for item in items:
+        if item.drug is None or item.drug.stock_group_code:
+            continue
+        if item.drug.type in (1, 3) or item.drug.type is None:
+            ordinary_ledger_before.setdefault(
+                item.drug.id,
+                (item.drug, int(item.drug.stock or 0)),
+            )
+
+    for group, plan in plans.values():
+        apply_stock(group, plan.after)
+
+    for item in items:
+        if item.drug.id in ordinary_ledger_before:
+            item.drug.stock -= item.quantity
+
+    if visit.verified_by is None:
+        visit.verified_by = user_id
+    if visit.verified_at is None:
+        visit.verified_at = movement_time
+
+    for code, (primary_drug, old_stock) in group_ledger_before.items():
+        plan = plans[code][1]
+        db.session.add(InventoryRecord(
+            base_delta=-plan.issued_units,
+            sealed_delta=plan.after.sealed_packs - plan.before.sealed_packs,
+            drug_id=primary_drug.id,
+            nurse_id=user_id,
+            visit_id=visit.id,
+            old_stock=old_stock,
+            new_stock=int(primary_drug.stock or 0),
+            operation_type=INVENTORY_OPERATION_DISPENSE,
+            remark=f"处方出库: visit={visit.id}",
+            timestamp=movement_time,
+        ))
+    for drug, old_stock in ordinary_ledger_before.values():
+        db.session.add(InventoryRecord(
+            drug_id=drug.id,
+            nurse_id=user_id,
+            visit_id=visit.id,
+            old_stock=old_stock,
+            new_stock=int(drug.stock or 0),
+            operation_type=INVENTORY_OPERATION_DISPENSE,
+            remark=f"处方出库: visit={visit.id}",
+            timestamp=movement_time,
+        ))
+
+
+@bp.route('/nurse/visits/<int:visit_id>/deliver', methods=['POST'])
+@role_required('nurse')
+@serialized_stock_mutation
+def deliver_visit(visit_id):
+    visit = Visit.query.filter_by(id=visit_id).with_for_update().populate_existing().first_or_404()
+    if (visit.status != VISIT_STATUS_COMPLETED or visit.delivery_state != "waiting"
+            or not visit.payment or visit.payment.status != "completed"):
+        return jsonify({"msg": "该处方不在已收款待发药队列"}), 400
+    items = visit.items.all()
+    lock_stock_rows(items)
+    try:
+        plans = check_stock(((i.drug, i.quantity, i.is_scattered) for i in items), visit)
+        user_id = int(get_jwt_identity())
+        _issue_items(visit, items, plans, user_id, utcnow())
+        snapshot = json.loads(visit.payment.receipt_snapshot)
+        snapshot.update(stock_plan=describe_plans(plans), delivery_state="delivered")
+        visit.payment.receipt_snapshot = json.dumps(snapshot, ensure_ascii=False)
+        db.session.add(OperationLog(user_id=user_id, action_type="nurse_deliver",
+                                    target_type="visit", target_id=visit.id, summary="待发药处方交付"))
+        db.session.commit()
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({"msg": str(exc)}), 400
+    return jsonify({"msg": "发药完成"})
+
+
 @bp.route('/nurse/visits/<int:visit_id>/execute', methods=['POST'])
 @role_required('nurse')
 @serialized_stock_mutation
@@ -1871,6 +1956,9 @@ def execute_visit(visit_id):
     data = request.get_json()
     if not isinstance(data, dict):
         return jsonify({"msg": "收费请求必须为 JSON 对象"}), 400
+    defer = data.get("defer_delivery", False)
+    if type(defer) is not bool or (defer and not any(i.drug and i.drug.type != 2 for i in items)):
+        return jsonify({"msg": "待发药仅适用于包含库存物品的处方"}), 400
     payment_method = data.get('payment_method', 'cash')
     employee_discount = data.get('employee_discount', False)
     actual_amount = data.get('actual_amount')  # 向后兼容旧版单一实收金额
@@ -1945,57 +2033,11 @@ def execute_visit(visit_id):
     try:
         movement_time = utcnow()
         user_id = int(get_jwt_identity())
-        group_ledger_before = {}
-        for code, (group, _) in plans.items():
-            primary_drug, _primary_amount = _stock_group_ledger_variant(group)
-            group_ledger_before[code] = (primary_drug, int(primary_drug.stock or 0))
-        ordinary_ledger_before = {}
-        for item in items:
-            if item.drug is None or item.drug.stock_group_code:
-                continue
-            if item.drug.type in (1, 3) or item.drug.type is None:
-                ordinary_ledger_before.setdefault(
-                    item.drug.id,
-                    (item.drug, int(item.drug.stock or 0)),
-                )
-
-        for group, plan in plans.values():
-            apply_stock(group, plan.after)
-
-        for item in items:
-            if item.drug.id in ordinary_ledger_before:
-                item.drug.stock -= item.quantity
-
-        if visit.verified_by is None:
-            visit.verified_by = user_id
-        if visit.verified_at is None:
-            visit.verified_at = movement_time
-
-        for code, (primary_drug, old_stock) in group_ledger_before.items():
-            plan = plans[code][1]
-            db.session.add(InventoryRecord(
-                base_delta=-plan.issued_units,
-                sealed_delta=plan.after.sealed_packs - plan.before.sealed_packs,
-                drug_id=primary_drug.id,
-                nurse_id=user_id,
-                visit_id=visit.id,
-                old_stock=old_stock,
-                new_stock=int(primary_drug.stock or 0),
-                operation_type=INVENTORY_OPERATION_DISPENSE,
-                remark=f"处方出库: visit={visit.id}",
-                timestamp=movement_time,
-            ))
-        for drug, old_stock in ordinary_ledger_before.values():
-            db.session.add(InventoryRecord(
-                drug_id=drug.id,
-                nurse_id=user_id,
-                visit_id=visit.id,
-                old_stock=old_stock,
-                new_stock=int(drug.stock or 0),
-                operation_type=INVENTORY_OPERATION_DISPENSE,
-                remark=f"处方出库: visit={visit.id}",
-                timestamp=movement_time,
-            ))
+        visit.hold_until = None
+        if defer:
+            visit.delivery_state = "waiting"
+        else:
+            _issue_items(visit, items, plans, user_id, movement_time)
 
         payment = Payment(
             visit_id=visit.id,
@@ -2036,7 +2078,8 @@ def execute_visit(visit_id):
                 "infusion_dosage_unit": item.infusion_dosage_unit,
                 "infusion_method": item.infusion_method,
             })
-        snapshot["stock_plan"] = describe_plans(plans)
+        snapshot["delivery_state"] = visit.delivery_state
+        snapshot["planned_stock" if defer else "stock_plan"] = describe_plans(plans)
         payment.receipt_snapshot = json.dumps(snapshot, ensure_ascii=False)
 
         visit.status = VISIT_STATUS_COMPLETED
@@ -2062,6 +2105,7 @@ def execute_visit(visit_id):
 
         return jsonify({
             "data": {
+                "delivery_state": visit.delivery_state,
                 "payment_id": payment.id,
                 "amount": payment.amount,
                 "original_amount": payment.original_amount,
@@ -2242,7 +2286,9 @@ def get_my_history():
         query = query.join(Visit.patient).filter(Patient.name.contains(search_name, autoescape=True))
 
     # 状态筛选（服务器端）
-    if status:
+    if status == "waiting":
+        query = query.filter(Visit.delivery_state == "waiting")
+    elif status:
         query = query.filter(Visit.status == status)
 
     # 分页查询
@@ -2262,6 +2308,7 @@ def get_my_history():
             "doctor_id": visit.doctor_id,
             "total_amount": visit.total_amount,
             "status": visit.status,
+            "delivery_state": visit.delivery_state,
             "payment_method": payment.payment_method if payment else None,
             "payment_id": payment.id if payment else None,
             "payment_amount": float(payment.amount) if payment and payment.amount is not None else None,
@@ -2306,7 +2353,7 @@ def get_nurse_staff_list():
 def revoke_visit(visit_id):
     """
     撤销已完成的交易：
-    1. 还原库存（因为实际未发药）
+    1. 仅允许未交付订单释放预留，不增加实物库存
     2. 保留 Payment 记录并标记为已撤销
     3. 标记 Visit 状态为 revoked（已撤销），保留审核痕迹
     4. 记录审计信息
@@ -2335,150 +2382,10 @@ def revoke_visit(visit_id):
     reason = reason.strip()
 
     try:
-        # 1. 还原库存
-        items = list(visit.items or [])
-        lock_stock_rows(items)
-        group_cache = {}
-        group_restore = {}
-        packs = {}
-        legacy = set()
-        ordinary_restore = {}
-
-        for item in items:
-            if item.drug is None:
-                continue
-            if item.drug.variant_type == "transferred":
-                raise ValueError("旧库存已转出，不能撤销至原档，请核对原批次")
-            is_stock_item = item.drug.type in (1, 3) or item.drug.type is None
-            if not is_stock_item:
-                continue  # 诊疗项目不涉及库存
-
-            qty = int(item.quantity or 0)
-            if qty <= 0:
-                continue
-
-            if item.drug.stock_group_code:
-                # 库存组还原
-                code = item.drug.stock_group_code
-                group = group_cache.get(code)
-                if group is None:
-                    group = DrugStockGroup.query.filter_by(group_code=code).first()
-                    if group is None:
-                        raise ValueError(f"库存组不存在: {code}")
-                    group_cache[code] = group
-
-                unit_amount = int(item.drug.unit_amount or 0)
-                if unit_amount <= 0:
-                    raise ValueError(f"库存组单位换算无效: {item.drug.name}")
-                restore_units = compute_deduct_units(qty, unit_amount)
-                if item.drug.id == group.pack_drug_id:
-                    packs[code] = packs.get(code, 0) + qty
-                elif item.drug.id != group.retail_drug_id:
-                    raise ValueError("药品与原库存组不匹配")
-                group_restore[code] = group_restore.get(code, 0) + restore_units
-                continue
-
-            if item.is_scattered:
-                legacy.add(item.drug.id)
-            stock_restore = qty
-            existing_restore = ordinary_restore.get(item.drug.id)
-            if existing_restore is None:
-                ordinary_restore[item.drug.id] = [item.drug, int(stock_restore)]
-            else:
-                existing_restore[1] += int(stock_restore)
-
-        for drug_id in legacy:
-            record = InventoryRecord.query.filter_by(visit_id=visit.id, drug_id=drug_id,
-                                                      operation_type=INVENTORY_OPERATION_DISPENSE).one_or_none()
-            if not record or record.old_stock <= record.new_stock:
-                raise ValueError("历史拆零缺少原始出库数量，请人工核对")
-            ordinary_restore[drug_id][1] = record.old_stock - record.new_stock
-
-        receipt = json.loads(payment.receipt_snapshot) if payment and payment.receipt_snapshot else {}
-        restored = restore_groups(group_cache, group_restore, packs, receipt, data.get("confirmed_sealed_packs", {}))
+        if visit.delivery_state != "waiting" or not payment or payment.status != "completed":
+            return jsonify({"msg": "已交付或交付状态未知，禁止撤销回库"}), 400
+        visit.delivery_state = "cancelled"
         revoke_time = utcnow()
-        existing_dispense = InventoryRecord.query.filter_by(
-            visit_id=visit.id,
-            operation_type=INVENTORY_OPERATION_DISPENSE,
-        ).first()
-        if existing_dispense is None:
-            original_time = (
-                payment.payment_date if payment and payment.payment_date
-                else visit.verified_at or visit.timestamp or revoke_time
-            )
-            original_nurse_id = (
-                payment.nurse_id if payment and payment.nurse_id
-                else visit.verified_by or user_id
-            )
-            for drug, restore_units in ordinary_restore.values():
-                db.session.add(InventoryRecord(
-                    drug_id=drug.id,
-                    nurse_id=int(original_nurse_id),
-                    visit_id=visit.id,
-                    old_stock=int(restore_units),
-                    new_stock=0,
-                    operation_type=INVENTORY_OPERATION_DISPENSE,
-                    remark=f"历史处方出库补记: visit={visit.id}",
-                    timestamp=original_time,
-                ))
-            for code, restore_units in group_restore.items():
-                primary_drug, primary_amount = _stock_group_ledger_variant(group_cache[code])
-                if int(restore_units) % primary_amount != 0:
-                    raise ValueError(f"库存组历史出库无法按记账单位折算: {code}")
-                variant_quantity = int(restore_units) // primary_amount
-                db.session.add(InventoryRecord(
-                    drug_id=primary_drug.id,
-                    nurse_id=int(original_nurse_id),
-                    visit_id=visit.id,
-                    old_stock=variant_quantity,
-                    new_stock=0,
-                    operation_type=INVENTORY_OPERATION_DISPENSE,
-                    remark=f"历史处方出库补记: visit={visit.id}",
-                    timestamp=original_time,
-                ))
-
-        ordinary_before = {
-            drug_id: (drug, int(drug.stock or 0))
-            for drug_id, (drug, _restore_units) in ordinary_restore.items()
-        }
-        group_before = {}
-        for code in group_restore:
-            primary_drug, _primary_amount = _stock_group_ledger_variant(group_cache[code])
-            group_before[code] = (primary_drug, int(primary_drug.stock or 0))
-
-        for drug, restore_units in ordinary_restore.values():
-            drug.stock = int(drug.stock or 0) + int(restore_units)
-
-        # 还原库存组
-        group_before_sealed = {code: group.pack_drug.stock for code, group in group_cache.items()}
-        for code, after in restored.items():
-            apply_stock(group_cache[code], after)
-
-        for drug, old_stock in ordinary_before.values():
-            db.session.add(InventoryRecord(
-                drug_id=drug.id,
-                nurse_id=user_id,
-                visit_id=visit.id,
-                old_stock=old_stock,
-                new_stock=int(drug.stock or 0),
-                operation_type=INVENTORY_OPERATION_REVERSAL,
-                remark=_inventory_remark(f"撤销处方返库: visit={visit.id}; {reason}"),
-                timestamp=revoke_time,
-            ))
-        for code, (primary_drug, old_stock) in group_before.items():
-            db.session.add(InventoryRecord(
-                base_delta=group_restore[code],
-                sealed_delta=restored[code].sealed_packs - group_before_sealed[code],
-                drug_id=primary_drug.id,
-                nurse_id=user_id,
-                visit_id=visit.id,
-                old_stock=old_stock,
-                new_stock=int(primary_drug.stock or 0),
-                operation_type=INVENTORY_OPERATION_REVERSAL,
-                remark=_inventory_remark(f"撤销处方返库: visit={visit.id}; {reason}"),
-                timestamp=revoke_time,
-            ))
-
         # 2. 保留 Payment 记录并标记为已撤销
         if payment:
             payment.status = 'revoked'
@@ -2499,9 +2406,6 @@ def revoke_visit(visit_id):
             summary=f"撤销交易: {visit.patient.name if visit.patient else '未知'}",
             details=json.dumps({
                 "reason": reason,
-                "confirmed_sealed_packs": {
-                    code: state.sealed_packs - group_before_sealed[code] for code, state in restored.items()
-                },
                 "payment_id": payment.id if payment else None,
                 "payment_amount": payment.amount if payment else None,
                 "payment_method": payment.payment_method if payment else None,

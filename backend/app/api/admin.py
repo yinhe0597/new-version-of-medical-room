@@ -2400,7 +2400,7 @@ def get_drug_outbound_records():
     amount_expr = func.coalesce(PrescriptionItem.new_amount, PrescriptionItem.amount)
     q = (
         db.session.query(
-            Payment.payment_date,
+            db.func.coalesce(Visit.delivered_at, Payment.payment_date).label("payment_date"),
             Payment.payment_method,
             Visit.id.label("visit_id"),
             Patient.name.label("patient_name"),
@@ -2420,10 +2420,11 @@ def get_drug_outbound_records():
         .join(Visit, Payment.visit_id == Visit.id)
         .join(Patient, Visit.patient_id == Patient.id)
         .join(Doctor, Visit.doctor_id == Doctor.id)
-        .join(Nurse, Payment.nurse_id == Nurse.id)
+        .join(Nurse, db.func.coalesce(Visit.delivered_by, Payment.nurse_id) == Nurse.id)
         .join(PrescriptionItem, PrescriptionItem.visit_id == Visit.id)
         .join(Drug, PrescriptionItem.drug_id == Drug.id)
-        .filter(Payment.payment_date >= start, Payment.payment_date < end)
+        .filter(db.func.coalesce(Visit.delivered_at, Payment.payment_date) >= start, db.func.coalesce(Visit.delivered_at, Payment.payment_date) < end)
+        .filter(db.or_(Visit.delivery_state.is_(None), Visit.delivery_state == "delivered"))
         .filter(db.or_(Payment.status.is_(None), Payment.status != 'revoked'))
         .filter(db.or_(Drug.type.is_(None), Drug.type.in_([1, 3])))
     )
@@ -2431,7 +2432,7 @@ def get_drug_outbound_records():
     if doctor_id:
         q = q.filter(Visit.doctor_id == doctor_id)
     if nurse_id:
-        q = q.filter(Payment.nurse_id == nurse_id)
+        q = q.filter(db.func.coalesce(Visit.delivered_by, Payment.nurse_id) == nurse_id)
     if keyword:
         q = q.filter(
             func.lower(Drug.name).contains(keyword.lower(), autoescape=True)
@@ -2447,7 +2448,7 @@ def get_drug_outbound_records():
     total_quantity = int(agg[1] or 0) if agg else 0
 
     rows = (
-        q.order_by(Payment.payment_date.desc(), Visit.id.desc())
+        q.order_by(db.func.coalesce(Visit.delivered_at, Payment.payment_date).desc(), Visit.id.desc())
         .offset((page - 1) * size)
         .limit(size)
         .all()
@@ -2542,7 +2543,7 @@ def export_drug_outbound_records():
     amount_expr = func.coalesce(PrescriptionItem.new_amount, PrescriptionItem.amount)
     q = (
         db.session.query(
-            Payment.payment_date,
+            db.func.coalesce(Visit.delivered_at, Payment.payment_date).label("payment_date"),
             Payment.payment_method,
             Visit.id.label("visit_id"),
             Patient.name.label("patient_name"),
@@ -2561,24 +2562,25 @@ def export_drug_outbound_records():
         .join(Visit, Payment.visit_id == Visit.id)
         .join(Patient, Visit.patient_id == Patient.id)
         .join(Doctor, Visit.doctor_id == Doctor.id)
-        .join(Nurse, Payment.nurse_id == Nurse.id)
+        .join(Nurse, db.func.coalesce(Visit.delivered_by, Payment.nurse_id) == Nurse.id)
         .join(PrescriptionItem, PrescriptionItem.visit_id == Visit.id)
         .join(Drug, PrescriptionItem.drug_id == Drug.id)
-        .filter(Payment.payment_date >= start, Payment.payment_date < end)
+        .filter(db.func.coalesce(Visit.delivered_at, Payment.payment_date) >= start, db.func.coalesce(Visit.delivered_at, Payment.payment_date) < end)
+        .filter(db.or_(Visit.delivery_state.is_(None), Visit.delivery_state == "delivered"))
         .filter(db.or_(Payment.status.is_(None), Payment.status != 'revoked'))
         .filter(db.or_(Drug.type.is_(None), Drug.type.in_([1, 3])))
     )
     if doctor_id:
         q = q.filter(Visit.doctor_id == doctor_id)
     if nurse_id:
-        q = q.filter(Payment.nurse_id == nurse_id)
+        q = q.filter(db.func.coalesce(Visit.delivered_by, Payment.nurse_id) == nurse_id)
     if keyword:
         q = q.filter(
             func.lower(Drug.name).contains(keyword.lower(), autoescape=True)
             | func.lower(Drug.specification).contains(keyword.lower(), autoescape=True)
         )
 
-    rows = q.order_by(Payment.payment_date.asc(), Visit.id.asc()).all()
+    rows = q.order_by(db.func.coalesce(Visit.delivered_at, Payment.payment_date).asc(), Visit.id.asc()).all()
 
     wb = Workbook()
     ws = wb.active

@@ -173,20 +173,24 @@ class Trial:
         drug_cents = boxes * pack_price + portions * loose_price
         payable = fee + drug_cents + mat_price * quantity + service_fee
         method = ("cash", "card", "other")[(index // 3 + index) % 3]
-        payment = self.api(path + "/execute", dict(payment_method=method))
+        deferred = index % 10 in (3, 4, 7)
+        payment = self.api(path + "/execute", dict(payment_method=method, defer_delivery=deferred))
+        if index % 10 == 3:
+            self.api(path + "/deliver", {})
+            self.stats["later_delivery"] += 1
         check(cents(payment["amount"]), payable, "payment")
         self.api(f"nurse/payments/{payment['payment_id']}/print", {}, method="PUT")
         receipt = self.api(path)
         check(receipt["status"], "completed", "completed")
         snapshot = receipt["receipt_snapshot"]
-        check(snapshot["stock_plan"][code]["issued_units"], issue, "issued units")
+        check(snapshot["planned_stock" if receipt["delivery_state"] == "waiting" else "stock_plan"][code]["issued_units"], issue, "issued units")
         check(len(snapshot["items"]), int(boxes > 0) + int(portions > 0) + 1 + int(service_fee > 0), "receipt")
         if index % 10 == 2:
             self.api(path + "/execute", dict(payment_method=method), 400)
             self.stats["duplicate_checkout"] += 1
         revoked = index % 10 == 7 or index % 10 == 4
         if revoked:
-            self.api(path + "/revoke", dict(reason="模拟未发药撤销", confirmed_sealed_packs={code: boxes}))
+            self.api(path + "/revoke", dict(reason="模拟未发药撤销"))
             self.api(path + "/revoke", dict(reason="重复"), 400)
             self.stats["revoked"] += 1
         else:
@@ -194,7 +198,7 @@ class Trial:
                                consultation_revenue=fee, service_revenue=service_fee)
             self.stats["net_sales"] += 1
         after = size * packs - (0 if revoked else issue)
-        sealed = packs - opened - split - (0 if revoked else boxes)
+        sealed = packs - opened - (0 if revoked else boxes + split)
         mat_after = pieces - (0 if revoked else quantity)
         with app.app_context():
             group = DrugStockGroup.query.filter_by(group_code=code).one()
@@ -207,11 +211,11 @@ class Trial:
             movements = InventoryRecord.query.filter_by(visit_id=vid).all()
             expected = [(retail_id, "dispense", issue // portion), (material_id, "dispense", quantity)]
             if revoked:
-                expected += [(key, "reversal", -q) for key, _, q in expected]
+                expected = []
             check(sorted((r.drug_id, r.operation_type, r.old_stock - r.new_stock) for r in movements),
                   sorted(expected), "ledger")
-        self.stock[pack_id] = (size * packs, issue, issue if revoked else 0, after)
-        self.stock[material_id] = (pieces, quantity, quantity if revoked else 0, mat_after)
+        self.stock[pack_id] = (size * packs, 0 if revoked else issue, 0, after)
+        self.stock[material_id] = (pieces, 0 if revoked else quantity, 0, mat_after)
         self.results.append(dict(case=index, batch=seq, drug=drug["资料编号"], material=material["资料编号"],
                                  drug_search=drug_search, supply_search=supply_search, visit=vid,
                                  method=method, issued=issue, split=split, sealed=sealed, loose=after - sealed * size,

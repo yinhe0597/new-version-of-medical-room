@@ -51,7 +51,8 @@
         <el-option label="全部" value="" />
         <el-option label="待处理" value="pending" />
         <el-option label="已审核" value="nurse_verified" />
-        <el-option label="已完成" value="completed" />
+        <el-option label="已收款待发药" value="waiting" />
+          <el-option label="已完成" value="completed" />
         <el-option label="已驳回" value="rejected" />
         <el-option label="已撤销" value="revoked" />
       </el-select>
@@ -72,7 +73,7 @@
       <el-table-column label="状态" width="100">
         <template #default="scope">
           <el-tag :type="getStatusTagType(scope.row.status)">
-            {{ getStatusText(scope.row.status) }}
+            {{ scope.row.delivery_state === 'waiting' ? '待发药' : getStatusText(scope.row.status) }}
           </el-tag>
         </template>
       </el-table-column>
@@ -131,11 +132,21 @@
           <el-descriptions-item label="费用总额">¥{{ currentRow.total_amount.toFixed(2) }}</el-descriptions-item>
           <el-descriptions-item label="当前状态">
             <el-tag :type="getStatusTagType(currentRow.status)">
-              {{ getStatusText(currentRow.status) }}
+              {{ currentRow.delivery_state === 'waiting' ? '待发药' : getStatusText(currentRow.status) }}
             </el-tag>
           </el-descriptions-item>
         </el-descriptions>
 
+        <div v-if="currentRow.delivery_state === 'waiting'">
+          <p v-for="item in delivery?.items" :key="item.item_id">
+            {{ item.drug_name }} {{ item.specification }} {{ item.batch_no }} × {{ item.quantity }} {{ item.sale_unit }}
+          </p>
+          <p v-for="(plan, code) in delivery?.stock_plan" :key="code">
+            {{ plan.batch_no }} 需新拆 {{ plan.opened_packs }} 件
+          </p>
+          <el-alert v-if="delivery?.stock_error" :title="delivery.stock_error" type="error" />
+          <el-button type="primary" :disabled="!delivery || !!delivery.stock_error" @click="deliver">确认交付并出库</el-button>
+        </div>
         <div v-if="currentRow.revoked_at" class="revoke-info">
           <el-alert type="warning" :closable="false" show-icon>
             <template #title>
@@ -150,7 +161,7 @@
 
       <template #footer>
         <el-button
-          v-if="currentRow && currentRow.status === 'completed'"
+          v-if="currentRow?.delivery_state === 'waiting'"
           type="danger"
           @click="handleRevoke"
         >
@@ -317,9 +328,31 @@ const handleSizeChange = (val) => {
   fetchHistory()
 }
 
-const openDetail = (row) => {
+const delivery = ref(null)
+const deliver = async () => {
+  const row = currentRow.value
+  try {
+    await ElMessageBox.confirm('已核对 ' + row.patient_name + ' 的批次和实发数量？', '确认发药')
+    await request.post('/nurse/visits/' + row.visit_id + '/deliver')
+    showDetail.value = false
+    await fetchHistory()
+  } catch (error) {
+    if (!['cancel', 'close'].includes(error)) ElMessage.error(error.msg || '发药失败，请刷新')
+  }
+}
+
+const openDetail = async (row) => {
+  delivery.value = null
   currentRow.value = row
   showDetail.value = true
+  if (row.delivery_state === 'waiting') {
+    try {
+      const res = await request.get('/nurse/visits/' + row.visit_id)
+      if (currentRow.value?.visit_id === row.visit_id && res.data.delivery_state === 'waiting') delivery.value = res.data
+    } catch {
+      ElMessage.error('无法获取发药明细')
+    }
+  }
 }
 
 let receiptRequest = 0
@@ -400,23 +433,8 @@ const formatUsageLine = (row) => {
 const handleRevoke = async () => {
   const visitId = currentRow.value.visit_id
   try {
-    const res = await request.get(`/nurse/visits/${visitId}`)
-    const confirmed = {}
-    for (const [code, row] of Object.entries(res.data.receipt_snapshot?.stock_plan || {})) {
-      const max = row.whole_packs + row.opened_packs
-      if (!row.retail_amount || !max) continue
-      const { value } = await ElMessageBox.prompt(
-        row.name + ' · ' + row.batch_no + '，整售 ' + row.whole_packs + ' 件，原计划新拆 ' + row.opened_packs +
-        ' 件。请清点本单仍未拆封的件数，已经拆开的部分按散存回补。',
-        '核实原封退回件数', {
-          inputPlaceholder: '0 至 ' + max,
-          inputValidator: val => /^(0|[1-9]\d*)$/.test(val) && Number(val) <= max || '请填写范围内的整数'
-        }
-      )
-      confirmed[code] = Number(value)
-    }
     const { value } = await ElMessageBox.prompt(
-      '仅限尚未发药的整单。原交易将标记为已撤销，库存按原单回补。请填写原因。',
+      '仅限尚未发药的整单。原交易将标记为已撤销，请先确认款项已退回，撤销仅释放预留。请填写原因。',
       '撤销交易确认', {
         confirmButtonText: '确认撤销',
         cancelButtonText: '取消',
@@ -424,7 +442,7 @@ const handleRevoke = async () => {
       }
     )
     await request.post(`/nurse/visits/${visitId}/revoke`, {
-      reason: value.trim(), confirmed_sealed_packs: confirmed
+      reason: value.trim()
     })
     ElMessage.success('交易已成功撤销')
     showDetail.value = false

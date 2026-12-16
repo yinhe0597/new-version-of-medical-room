@@ -37,7 +37,8 @@ def batch_stock(group):
 def reserved(exclude=None):
     q = db.session.query(PrescriptionItem.drug_id, db.func.sum(PrescriptionItem.quantity)).join(
         Visit, Visit.id == PrescriptionItem.visit_id).filter(
-        Visit.status.in_(("pending", "nurse_verified")), Visit.hold_until > utcnow())
+        or_((Visit.status.in_(("pending", "nurse_verified"))) & (Visit.hold_until > utcnow()),
+            (Visit.status == "completed") & (Visit.delivery_state == "waiting")))
     if exclude is not None:
         q = q.filter(Visit.id != exclude)
     return dict(q.group_by(PrescriptionItem.drug_id).all())
@@ -143,35 +144,3 @@ def apply_stock(group, after):
         raise ValueError("库存已变化，请刷新后重试")
     if group.retail_drug:
         group.retail_drug.stock = after.total_units // after.retail_amount
-
-
-def restore_groups(groups, units, packs, receipt, confirmed):
-    from dataclasses import replace
-
-    saved = receipt.get("stock_plan") if isinstance(receipt, dict) else None
-    if not isinstance(confirmed, dict) or set(confirmed) - set(groups):
-        raise ValueError("请核对退回的原封包装")
-    if saved is not None and (not isinstance(saved, dict) or set(saved) != set(groups)):
-        raise ValueError("原交易的库存组与当前记录不一致")
-    result = {}
-    for code, group in groups.items():
-        current = batch_stock(group)
-        whole = packs.get(code, 0)
-        limit = whole
-        if saved is not None:
-            row = saved[code]
-            expected = dict(pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
-                            pack_amount=current.pack_amount, retail_amount=current.retail_amount,
-                            whole_packs=whole, issued_units=units[code])
-            if not isinstance(row, dict) or any(row.get(k) != v for k, v in expected.items()):
-                raise ValueError("原交易的换算比例或数量已改变，请核对")
-            # A planned split may not have been opened yet. Never reclaim loose
-            # units from a different stock state on the strength of an old plan.
-            if (current.sealed_packs, current.loose_units) == (row.get("sealed_after"), row.get("loose_after")):
-                limit += row["opened_packs"]
-        count = confirmed.get(code, whole)
-        if type(count) is not int or not 0 <= count <= limit or (not current.retail_amount and count != whole):
-            raise ValueError("请核对原封退回件数，库存变化后不可将计划拆零部分折回整装")
-        result[code] = replace(current, total_units=current.total_units + units[code],
-                               sealed_packs=current.sealed_packs + count)
-    return result

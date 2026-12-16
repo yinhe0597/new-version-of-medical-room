@@ -39,7 +39,7 @@ from sqlalchemy.schema import UniqueConstraint
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS_DIR = ROOT / "backend" / "migrations"
-CURRENT_HEAD = "ac1300000001"
+CURRENT_HEAD = "ac1400000001"
 HISTORICAL_SPLIT_REVISION = "bbf28ffdb4c0"
 IDENTIFIER_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 LOGIN_PATH_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
