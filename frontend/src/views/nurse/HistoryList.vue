@@ -185,6 +185,7 @@
           <p><strong>处方明细：</strong></p>
           <div v-for="item in receiptVisit?.items" :key="item.item_id" class="item-line">
             - {{ item.drug_name }} ({{ item.specification }}) x{{ item.quantity }}
+              <span v-if="item.split_line">同一医嘱第 {{ item.split_line }} 行分批 · {{ item.batch_no }}，用法不叠加</span>
             <br v-if="item.type === 1" />
             <span v-if="item.type === 1">&nbsp;&nbsp;用法: {{ formatUsageLine(item) }}</span>
           </div>

@@ -69,6 +69,52 @@ def available(drugs):
     return availability(drugs)[0]
 
 
+def batch_plan(drug_id, quantity):
+    """FEFO within an explicitly verified identity and a single sale unit."""
+    if type(drug_id) is not int or type(quantity) is not int or quantity <= 0:
+        raise ValueError("请填写有效药品和正整数数量")
+    drug = db.session.get(Drug, drug_id)
+    if not drug or drug.type != 1 or drug.status != 1 or not drug.stock_group_code:
+        raise ValueError("仅支持已关联的在用药品")
+    source = DrugStockGroup.query.filter_by(group_code=drug.stock_group_code).one_or_none()
+    if not source or not source.manufacturer or not source.dosage_form:
+        raise ValueError("该批次尚未核验厂家和剂型")
+    today = local_now().date()
+    if not drug.expiry_date or drug.expiry_date < today:
+        raise ValueError("原批次已过期或效期未知")
+    groups = DrugStockGroup.query.filter_by(base_name=source.base_name, manufacturer=source.manufacturer,
+                                           dosage_form=source.dosage_form).all()
+    candidates = []
+    for group in groups:
+        pack = group.pack_drug
+        row = group.retail_drug if drug.variant_type == "retail" else pack
+        if (not pack or not row or pack.status != 1 or row.status != 1 or row.type != 1
+                or not row.expiry_date or row.expiry_date < today or not row.batch_no
+                or row.batch_no != group.batch_no or pack.batch_no != group.batch_no
+                or group.manufacturer != source.manufacturer or group.dosage_form != source.dosage_form
+                or pack.name != source.pack_drug.name or pack.specification != source.pack_drug.specification
+                or row.specification != drug.specification or row.unit != drug.unit
+                or row.unit_amount != drug.unit_amount or row.variant_type != drug.variant_type):
+            continue
+        batch_stock(group)
+        candidates.append(row)
+    free = available(candidates)
+    if drug.id not in free or free[drug.id] >= quantity:
+        raise ValueError("仅在原批次核验通过且库存不足时推荐")
+    result = []
+    for row in sorted(candidates, key=lambda r: (r.expiry_date, r.id)):
+        count = min(quantity, free[row.id])
+        if not count:
+            continue
+        result.append(dict(drug_id=row.id, batch_no=row.batch_no, expiry=row.expiry_date.isoformat(),
+                           quantity=count, price=round(row.price, 2), manufacturer=source.manufacturer,
+                           dosage_form=source.dosage_form, specification=source.pack_drug.specification))
+        quantity -= count
+        if not quantity:
+            return result
+    raise ValueError("已核验同品同规格同厂家批次的可用量不足")
+
+
 def check_stock(lines, visit=None, renew=False):
     if visit and visit.hold_until and visit.hold_until <= utcnow() and not renew:
         raise ValueError("库存预留已超时，请重新核实并预留")

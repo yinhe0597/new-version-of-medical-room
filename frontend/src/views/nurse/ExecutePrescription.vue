@@ -84,7 +84,12 @@
           每份 {{ plan.retail_amount || 0 }} {{ plan.unit_name }}，预计剩余 {{ plan.sealed_after }} 件原封、{{ plan.loose_after }} {{ plan.unit_name }}散存。以结算时复核为准。
         </el-alert>
         <el-table :data="drugItems" border stripe class="mb-20">
-          <el-table-column prop="drug_name" label="药品名称" />
+          <el-table-column label="药品名称">
+              <template #default="{ row }">
+                {{ row.drug_name }} {{ row.batch_no }}
+                <el-tag v-if="row.split_line">医嘱第 {{ row.split_line }} 行分批</el-tag>
+              </template>
+            </el-table-column>
           <el-table-column prop="specification" label="规格" />
           <el-table-column label="用法" width="200">
             <template #default="scope">
@@ -218,6 +223,7 @@
           <p><strong>处方明细：</strong></p>
           <div v-for="item in visitDetail?.items" :key="item.item_id" class="item-line">
             - {{ item.drug_name }} ({{ item.specification }}) x{{ item.quantity }}
+              <span v-if="item.split_line">同一医嘱第 {{ item.split_line }} 行分批 · {{ item.batch_no }}，用法不叠加</span>
             <br v-if="item.type === 1"/>
             <span v-if="item.type === 1">&nbsp;&nbsp;用法: {{ formatUsageLine(item) }}</span>
           </div>

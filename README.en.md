@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Verify batch identity and confirm expiry-first split pricing](docs/库存重构开发日志.md)
+
 - [Track nonbillable supplies and block repricing](docs/库存重构开发日志.md)
 
 - [Expose count conflicts and protect reserved batches](docs/库存重构开发日志.md)

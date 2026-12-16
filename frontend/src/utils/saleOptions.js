@@ -13,3 +13,7 @@ export function saleOptions(rows, infusion = false) {
     }
   })
 }
+
+export const itemAmount = row => row.batches
+  ? row.batches.reduce((total, part) => total + Math.round(part.price * 100) * part.quantity, 0) / 100
+  : Math.round(row.price * row.quantity * 100) / 100

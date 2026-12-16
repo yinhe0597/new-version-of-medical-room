@@ -504,3 +504,40 @@ class DispensingTests(unittest.TestCase):
         result = self.step(vid, "execute")
         self.assertEqual(result["amount"], visit.consultation_fee)
         self.assertEqual(supply.stock, 2)
+
+    def test_verified_fefo_pricing_and_recheck(self):
+        common = dict(self.payload, verified_identity=True, manufacturer="测试厂", dosage_form="片剂",
+                      pack_specification="5mg×10片/盒", inbound_quantity=1)
+        def lot(batch, days, price, **extra):
+            payload = dict(common, batch_no=batch, min_sale_price=price,
+                           expiry_date=str(local_now().date() + timedelta(days=days)))
+            payload.update(extra)
+            return self.post("nurse/inbound", payload, 201)["retail_drug_id"]
+        self.post("nurse/inbound", dict(common, batch_no="no-strength", pack_specification="×10片/盒"), 400)
+        late = lot("L", 50, 1.2)
+        lot("wrong", 1, 1.1, manufacturer="其他厂")
+        lot("form", 2, 1.1, dosage_form="分散片")
+        lot("strength", 3, 1.1, pack_specification="10mg×10片/盒")
+        lot("unknown", 4, 1.1, verified_identity=False)
+        early = lot("E", 10, 1.3)
+        row = dict(drug_id=late, quantity=14, usage="模拟")
+        self.post("doctor/batch-plan", dict(row, drug_id=self.r.id), 400)
+        self.post("doctor/batch-plan", dict(row, quantity=21), 400)
+        self.post("doctor/batch-plan", dict(row, quantity=10), 400)
+        plan = self.post("doctor/batch-plan", row)
+        self.assertEqual([(x["drug_id"], x["quantity"]) for x in plan], [(early, 10), (late, 4)])
+        payload = dict(patient_id=self.patient.id, diagnosis="模拟", items=[row])
+        self.post("doctor/visits", payload, 400)
+        row["confirmed_batches"] = plan
+        db.session.get(Drug, early).price = 1.4
+        db.session.commit()
+        self.post("doctor/visits", payload, 409)
+        row["confirmed_batches"] = self.post("doctor/batch-plan", row)
+        vid = self.post("doctor/visits", payload, 201)["visit_id"]
+        visit = db.session.get(Visit, vid)
+        self.assertEqual(visit.items.count(), 2)
+        self.assertEqual([x.split_line for x in visit.items], [1, 1])
+        self.assertAlmostEqual(visit.total_amount - visit.consultation_fee, 18.8)
+        self.step(vid, "verify")
+        self.step(vid, "execute")
+        self.assertEqual([db.session.get(Drug, key).stock for key in (early, late)], [0, 6])

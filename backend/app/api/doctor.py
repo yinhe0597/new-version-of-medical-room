@@ -2,7 +2,7 @@ from flask import request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
 from backend.app.services.stock_lock import serialized_stock_mutation
-from backend.app.services.dispensing import available, check_stock, sale_candidates
+from backend.app.services.dispensing import available, batch_plan, check_stock, sale_candidates
 from backend.app.api import bp
 from backend.app.models import User, Patient, Visit, Drug, DrugStockGroup, PrescriptionItem, DiagnosisDict, TextTemplate, OperationLog, Payment, ParkedVisit, VISIT_STATUS_PENDING, utcnow
 import json
@@ -598,6 +598,18 @@ def search_diagnoses():
 
     return jsonify({"data": data}), 200
 
+@bp.route('/doctor/batch-plan', methods=['POST'])
+@role_required('doctor')
+def preview_batch_plan():
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify({"msg": "请提供药品和数量"}), 400
+    try:
+        return jsonify({"data": batch_plan(data.get("drug_id"), data.get("quantity"))})
+    except ValueError as exc:
+        return jsonify({"msg": str(exc)}), 400
+
+
 @bp.route('/doctor/visits', methods=['POST'])
 @role_required('doctor')
 @serialized_stock_mutation
@@ -624,6 +636,25 @@ def create_visit():
         )
     except ValueError:
         return jsonify({"msg": "Invalid consultation_fee", "field": "consultation_fee"}), 400
+
+    expanded = []
+    for number, row in enumerate(items, 1):
+        if isinstance(row, dict):
+            row.pop("split_line", None)
+        if not isinstance(row, dict) or "confirmed_batches" not in row:
+            expanded.append(row)
+            continue
+        if row.get("is_intravenous") or row.get("is_scattered"):
+            return jsonify({"msg": "配伍或旧拆零行不支持分批"}), 400
+        try:
+            plan = batch_plan(row.get("drug_id"), row.get("quantity"))
+        except ValueError as exc:
+            return jsonify({"msg": str(exc)}), 409
+        if plan != row["confirmed_batches"]:
+            return jsonify({"msg": "批次、价格或库存已变，请重新确认"}), 409
+        for part in plan:
+            expanded.append(dict(row, split_line=number, drug_id=part["drug_id"], quantity=part["quantity"]))
+    items = expanded
 
     # Verify stock availability
     total_amount = consultation_fee
@@ -699,6 +730,7 @@ def create_visit():
             drug_items.append({
                 "drug": drug,
                 "quantity": quantity,
+                "split_line": item.get("split_line"),
                 "usage": item.get("usage"),
                 "dosage": item.get("dosage"),
                 "frequency": item.get("frequency"),
@@ -779,6 +811,7 @@ def create_visit():
         p_item = PrescriptionItem(
             visit_id=visit.id,
             drug_id=item['drug'].id,
+            split_line=item.get('split_line'),
             usage=item['usage'],
             dosage=item['dosage'],
             frequency=item['frequency'],

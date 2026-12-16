@@ -123,6 +123,8 @@ class Drug(db.Model):
         return f'<Drug/Item {self.name}>'
 
 class DrugStockGroup(db.Model):
+    manufacturer = db.Column(db.String(128))
+    dosage_form = db.Column(db.String(50))
     id = db.Column(db.Integer, primary_key=True)
     group_code = db.Column(db.String(36), unique=True, index=True, nullable=False)
     batch_no = db.Column(db.String(50), index=True, nullable=False)
@@ -180,6 +182,7 @@ class Visit(db.Model):
         return f'<Visit {self.id}>'
 
 class PrescriptionItem(db.Model):
+    split_line = db.Column(db.Integer)
     id = db.Column(db.Integer, primary_key=True)
     visit_id = db.Column(db.Integer, db.ForeignKey('visit.id'))
     drug_id = db.Column(db.Integer, db.ForeignKey('drug.id'))

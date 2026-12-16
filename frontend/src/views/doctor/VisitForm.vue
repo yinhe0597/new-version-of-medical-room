@@ -184,22 +184,26 @@
               <el-table-column label="数量" width="120">
                 <template #default="scope">
                   <el-input-number 
-                    v-model="scope.row.quantity" 
+                    v-model="scope.row.quantity"
+                    :disabled="!!scope.row.batches"
                     :min="1" 
-                    :max="(scope.row.type === 1 || scope.row.type === 3) ? (scope.row.maxStock > 0 ? scope.row.maxStock : 999) : 999" 
+                    :max="scope.row.batches ? scope.row.quantity : (scope.row.type === 1 || scope.row.type === 3) ? (scope.row.maxStock > 0 ? scope.row.maxStock : 999) : 999"
                     size="small" 
                     style="width: 100px"
                   />
+                  <el-button v-if="scope.row.grouped" link type="primary" @click="chooseBatches(scope.row)">
+                    {{ scope.row.batches ? '重选批次' : '库存不足？分批' }}
+                  </el-button>
                 </template>
               </el-table-column>
               <el-table-column label="单价" width="80">
                 <template #default="scope">
-                  {{ scope.row.price.toFixed(2) }}
+                  {{ scope.row.batches ? '分批' : scope.row.price.toFixed(2) }}
                 </template>
               </el-table-column>
               <el-table-column label="金额" width="80">
                 <template #default="scope">
-                  {{ (Math.round(scope.row.price * scope.row.quantity * 100) / 100).toFixed(2) }}
+                  {{ itemAmount(scope.row).toFixed(2) }}
                 </template>
               </el-table-column>
               <el-table-column label="操作" width="60">
@@ -336,6 +340,9 @@
       <div style="margin-top: 20px;">
         <div style="font-size: 16px; font-weight: bold; margin-bottom: 10px;">处方明细</div>
         <!-- 普通药品 -->
+        <p v-for="row in prescriptionItems.filter(item => item.batches)" :key="row.id">
+          {{ row.name }} · {{ batchText(row.batches) }}
+        </p>
         <el-table :data="prescriptionItems" border stripe size="small" v-if="prescriptionItems.length">
           <el-table-column prop="name" label="药品名称" min-width="140" />
           <el-table-column prop="specification" label="规格" width="120" />
@@ -349,10 +356,10 @@
           </el-table-column>
           <el-table-column prop="quantity" label="数量" width="80" />
           <el-table-column label="单价" width="90">
-            <template #default="scope">¥ {{ scope.row.price.toFixed(2) }}</template>
+            <template #default="scope">{{ scope.row.batches ? '分批' : '¥ ' + scope.row.price.toFixed(2) }}</template>
           </el-table-column>
           <el-table-column label="金额" width="100">
-            <template #default="scope">¥ {{ (Math.round(scope.row.price * scope.row.quantity * 100) / 100).toFixed(2) }}</template>
+            <template #default="scope">¥ {{ itemAmount(scope.row).toFixed(2) }}</template>
           </el-table-column>
         </el-table>
         <!-- 静脉给药配伍 -->
@@ -426,8 +433,8 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
-import { saleOptions } from '@/utils/saleOptions'
-import { ElMessage } from 'element-plus'
+import { itemAmount, saleOptions } from '@/utils/saleOptions'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -605,9 +612,30 @@ const applyTemplate = (row) => {
   templateDialogVisible.value = false
 }
 
+const batchText = parts => parts.map(p => p.batch_no + '（' + p.expiry + '）× ' + p.quantity + '  单价 ¥' + p.price.toFixed(2)).join('；')
+
+const chooseBatches = async row => {
+  try {
+    const { value } = await ElMessageBox.prompt('请按当前销售单位输入所需总数，单批可用 ' + row.maxStock, '近效期优先推荐', {
+      inputValidator: val => /^[1-9]\d{0,5}$/.test(val) || '请输入正整数'
+    })
+    const quantity = Number(value)
+    const { data } = await request.post('/doctor/batch-plan', { drug_id: row.id, quantity })
+    const first = data[0]
+    const summary = [row.name, first.manufacturer, first.dosage_form, first.specification, batchText(data)].join(' · ')
+    await ElMessageBox.confirm(summary + '。合计 ¥' + itemAmount({ batches: data }).toFixed(2), '核对批次和价格', {
+      confirmButtonText: '确认按批次计价'
+    })
+    row.batches = data
+    row.quantity = quantity
+  } catch (err) {
+    if (!['cancel', 'close'].includes(err)) ElMessage.error(err.msg || '无法生成批次方案')
+  }
+}
+
 const totalAmount = computed(() => {
   const drugTotal = prescriptionItems.value.reduce((sum, item) => {
-    return sum + Math.round(item.price * item.quantity * 100) / 100
+    return sum + itemAmount(item)
   }, 0)
   const ivTotal = compatGroups.value.reduce((sum, g) =>
     sum + g.items.reduce((gs, iv) => gs + Math.round(iv.price * iv.quantity * 100) / 100, 0), 0)
@@ -615,7 +643,7 @@ const totalAmount = computed(() => {
 })
 
 const drugTotalAmount = computed(() => {
-  const drugTotal = prescriptionItems.value.reduce((sum, item) => sum + Math.round(item.price * item.quantity * 100) / 100, 0)
+  const drugTotal = prescriptionItems.value.reduce((sum, item) => sum + itemAmount(item), 0)
   const ivTotal = compatGroups.value.reduce((sum, g) =>
     sum + g.items.reduce((gs, iv) => gs + Math.round(iv.price * iv.quantity * 100) / 100, 0), 0)
   return Math.round((drugTotal + ivTotal) * 100) / 100
@@ -836,6 +864,7 @@ const handleDrugSelect = (val) => {
         specification: drug.specification,
         price: Math.round(drug.display_price * 100) / 100,
         maxStock: drug.maxStock,
+        grouped: Boolean(drug.stock_group_code),
         is_scattered: drug.is_scattered,
         quantity: 1,
         usage: drug.type === 1 ? '口服' : '',
@@ -980,6 +1009,7 @@ const confirmSubmit = async () => {
     const normalItems = prescriptionItems.value.map(item => ({
       drug_id: item.id,
       quantity: item.quantity,
+      confirmed_batches: item.batches,
       usage: blankVal(item.usage),
       dosage: blankVal(item.dosage),
       frequency: blankVal(item.frequency),

@@ -42,6 +42,17 @@
       </el-form-item>
 
       <template v-if="form.type === 1">
+        <el-checkbox v-model="form.verified_identity">
+          已核对通用名、含量规格、剂型和生产企业，允许跨批推荐
+        </el-checkbox>
+        <template v-if="form.verified_identity">
+          <el-form-item label="生产企业">
+            <el-input v-model.trim="form.manufacturer" maxlength="128" placeholder="按包装填写企业全称" />
+          </el-form-item>
+          <el-form-item label="剂型">
+            <el-input v-model.trim="form.dosage_form" maxlength="50" placeholder="按包装填写，并在下方填写含量" />
+          </el-form-item>
+        </template>
         <el-form-item label="整份规格">
           <el-row :gutter="12" class="spec-row" style="width: 100%">
             <el-col :xs="24" :sm="12">
@@ -233,6 +244,7 @@ const form = ref({
   type: 1,
   name: '',
   batch_no: '',
+  verified_identity: false, manufacturer: '', dosage_form: '',
   pack_specification: '',
   dosage_value: null,
   dosage_unit: '',
@@ -394,6 +406,7 @@ const resetForm = () => {
     type: 1,
     name: '',
     batch_no: '',
+    verified_identity: false, manufacturer: '', dosage_form: '',
     pack_specification: '',
     dosage_value: null,
     dosage_unit: '',

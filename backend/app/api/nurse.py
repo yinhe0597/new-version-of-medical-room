@@ -483,6 +483,17 @@ def _register_batch(data, name, batch_no, inbound_qty, user_id, sources=()):
     except ValidationError as e:
         return jsonify({"msg": e.message, "field": e.field}), 400
 
+    manufacturer = dosage_form = None
+    if data.get("verified_identity"):
+        manufacturer, dosage_form = data.get("manufacturer"), data.get("dosage_form")
+        import re
+        strength = re.match(r"^([0-9]+(?:\.[0-9]+)?)(mg|g|μg|IU|mL|U|%)×", pack_spec)
+        if (data["verified_identity"] is not True or not strength or float(strength[1]) <= 0
+                or not isinstance(manufacturer, str) or not 0 < len(manufacturer.strip()) <= 128
+                or not isinstance(dosage_form, str) or not 0 < len(dosage_form.strip()) <= 50):
+            return jsonify({"msg": "跨批核验须填写厂家、剂型和含量规格"}), 400
+        manufacturer, dosage_form = manufacturer.strip(), dosage_form.strip()
+
     pack_amount = pack_meta["pack_amount"]
     unit_name = pack_meta["unit_name"]
     pack_unit = pack_meta["pack_unit"]
@@ -617,6 +628,7 @@ def _register_batch(data, name, batch_no, inbound_qty, user_id, sources=()):
         db.session.flush()
 
     group = DrugStockGroup(
+        manufacturer=manufacturer, dosage_form=dosage_form,
         group_code=group_code,
         batch_no=batch_no,
         base_name=base_name,
@@ -1338,6 +1350,7 @@ def get_visit_detail(visit_id):
             "specification": drug.specification if drug else "",
             "batch_no": drug.batch_no if drug else None,
             "billable": drug.billable if drug else None,
+            "split_line": item.split_line,
             "sale_unit": "份" if drug and drug.variant_type == "retail" else (drug.unit if drug else ""),
             "conversion_rate": drug.conversion_rate if drug else 1,
             "usage": item.usage,
@@ -2076,6 +2089,8 @@ def execute_visit(visit_id):
         for item in visit.items:
             drug = item.drug
             snapshot["items"].append({
+                "split_line": item.split_line,
+                "batch_no": drug.batch_no if drug else None,
                 "drug_name": drug.name if drug else "（已删除药品）",
                 "type": drug.type if drug else None,
                 "specification": drug.specification if drug else "",
