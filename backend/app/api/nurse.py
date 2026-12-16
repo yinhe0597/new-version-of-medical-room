@@ -1210,6 +1210,7 @@ def get_visit_detail(visit_id):
             "drug_name": drug.name if drug else "（已删除药品）",
             "type": drug.type if drug else None,
             "specification": drug.specification if drug else "",
+            "sale_unit": "份" if drug and drug.variant_type == "retail" else (drug.unit if drug else ""),
             "conversion_rate": drug.conversion_rate if drug else 1,
             "usage": item.usage,
             "dosage": item.dosage,

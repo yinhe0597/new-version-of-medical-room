@@ -145,3 +145,16 @@ class DispensingTests(unittest.TestCase):
         day = local_now().date().isoformat()
         row = next(row for row in _compute_monthly_report(day, day)[0] if row.get("stock_group_code") == self.g.group_code)
         self.assertEqual((row["inbound"], row["outbound"], row["closing_stock"]), (40, 3, 37))
+
+    def test_search_and_preview_distinguish_batches_and_sale_units(self):
+        result = self.client.get("/api/doctor/drugs/search", headers=self.headers["doctor"]).get_json()
+        retail = next(x for x in result["data"] if x["id"] == self.r.id)
+        self.assertEqual((retail["batch_no"], retail["expiry_date"]), ("Lot", self.payload["expiry_date"]))
+        visit = self.order((self.r, 3, False), (self.p, 1, False))
+        def detail():
+            return self.client.get(f"/api/nurse/visits/{visit}", headers=self.headers["nurse"]).get_json()["data"]
+        plan = detail()["stock_plan"][self.g.group_code]
+        self.assertEqual((plan["opened_packs"], plan["loose_after"], plan["unit_name"]), (1, 7, "片"))
+        self.p.stock = 0
+        db.session.commit()
+        self.assertTrue(detail()["stock_error"])

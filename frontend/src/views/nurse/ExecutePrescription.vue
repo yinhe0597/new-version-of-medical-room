@@ -74,6 +74,11 @@
           </div>
         </el-card>
 
+        <el-alert v-if="visitDetail.stock_error" :title="visitDetail.stock_error" type="error" :closable="false" />
+        <el-alert v-for="(plan, code) in visitDetail.stock_plan" :key="code" type="info" :closable="false"
+          :title="plan.name + ' · ' + plan.batch_no + '　整装 ' + plan.whole_packs + ' 件，散售 ' + plan.portions + ' 份，预计新拆 ' + plan.opened_packs + ' 件'">
+          每份 {{ plan.retail_amount || 0 }} {{ plan.unit_name }}，预计剩余 {{ plan.sealed_after }} 件原封、{{ plan.loose_after }} {{ plan.unit_name }}散存。以结算时复核为准。
+        </el-alert>
         <el-table :data="drugItems" border stripe class="mb-20">
           <el-table-column prop="drug_name" label="药品名称" />
           <el-table-column prop="specification" label="规格" />
@@ -82,11 +87,13 @@
               <span>{{ formatUsageLine(scope.row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="quantity" label="数量" width="100" />
+          <el-table-column label="数量" width="100">
+            <template #default="{ row }">{{ row.quantity }} {{ row.sale_unit }}</template>
+          </el-table-column>
           <el-table-column label="库存状态" width="120">
             <template #default="scope">
-              <el-tag :type="scope.row.stock >= getStockNeeded(scope.row) ? 'success' : 'danger'">
-                {{ scope.row.stock >= getStockNeeded(scope.row) ? '充足' : '不足' }}
+              <el-tag :type="!visitDetail.stock_error && scope.row.stock >= scope.row.quantity ? 'success' : 'danger'">
+                {{ !visitDetail.stock_error && scope.row.stock >= scope.row.quantity ? '充足' : '需复核' }}
               </el-tag>
             </template>
           </el-table-column>
@@ -117,7 +124,7 @@
 
         <el-card v-if="visitDetail.status === 'pending' || visitDetail.status === 'nurse_verified'" class="mb-20">
           <div class="verify-actions">
-            <el-button v-if="visitDetail.status === 'pending'" type="success" :loading="verifying" @click="handleVerify">
+            <el-button v-if="visitDetail.status === 'pending'" type="success" :loading="verifying" :disabled="!stockSufficient" @click="handleVerify">
               确认处方无误
             </el-button>
             <el-button type="danger" @click="openRejectDialog">
@@ -366,15 +373,6 @@ const getStatusTagType = (status) => {
   return map[status] || 'info'
 }
 
-const getStockNeeded = (item) => {
-  if (!item || (item.type !== 1 && item.type !== 3)) return 0
-  const qty = Number(item.quantity || 0)
-  if (!item.is_scattered) return qty
-  const rate = Number(item.conversion_rate || 1)
-  if (rate <= 0) return qty
-  return Math.ceil(qty / rate)
-}
-
 const isGarbledText = (val) => {
   if (typeof val !== 'string') return false
   return val.includes('?')
@@ -400,7 +398,7 @@ const formatUsageLine = (row) => {
 
 const stockSufficient = computed(() => {
   if (!visitDetail.value) return false
-  return visitDetail.value.items.every(item => item.type === 2 || item.stock >= getStockNeeded(item))
+  return !visitDetail.value.stock_error && visitDetail.value.items.every(item => item.type === 2 || item.stock >= item.quantity)
 })
 
 const canModify = computed(() => {
@@ -450,7 +448,7 @@ const executeDisabledReason = computed(() => {
     if (status === 'completed') return '处方已完成结算'
     return `当前状态为 ${status}，无法执行结算`
   }
-  if (!stockSufficient.value) return '存在药品库存不足，请先补充库存或驳回由医生调整处方'
+  if (!stockSufficient.value) return visitDetail.value.stock_error || '存在药品库存不足，请先补充库存或驳回由医生调整处方'
   return ''
 })
 

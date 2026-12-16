@@ -494,6 +494,12 @@ def search_drugs():
     drugs = query.limit(20).all()
     data = []
     for drug in drugs:
+        stock_error = None
+        if drug.type != 2:
+            if drug.expiry_date and drug.expiry_date < local_now().date():
+                stock_error = "已过期"
+            elif drug.stock_group_code and not drug.expiry_date:
+                stock_error = "有效期待核实"
         is_oos = (drug.type in (1, 3) or drug.type is None) and (drug.stock or 0) <= 0
         data.append({
             "id": drug.id,
@@ -510,6 +516,9 @@ def search_drugs():
             "scattered_price": drug.scattered_price,
             "conversion_rate": drug.conversion_rate,
             "stock": drug.stock,
+            "batch_no": drug.batch_no,
+            "expiry_date": drug.expiry_date.isoformat() if drug.expiry_date else None,
+            "stock_error": stock_error,
             "out_of_stock": is_oos
         })
 

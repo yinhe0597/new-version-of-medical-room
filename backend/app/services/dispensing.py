@@ -67,7 +67,8 @@ def check_stock(lines):
 
 
 def describe_plans(plans):
-    return {code: dict(name=group.base_name, pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
+    return {code: dict(name=group.base_name, batch_no=group.batch_no, unit_name=group.unit_name,
+                       pack_id=group.pack_drug_id, retail_id=group.retail_drug_id,
                        pack_amount=plan.before.pack_amount, retail_amount=plan.before.retail_amount,
                        whole_packs=plan.whole_packs, portions=plan.portions, opened_packs=plan.opened_packs,
                        issued_units=plan.issued_units, loose_after=plan.after.loose_units,

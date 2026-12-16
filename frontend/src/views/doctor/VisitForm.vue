@@ -95,10 +95,10 @@
                   v-for="item in drugOptions"
                   :key="item.option_id"
                   :label="`${item.name} [${item.specification}] (${item.option_label}) - ¥${item.display_price.toFixed(2)}`"
-                  :value="item.option_id"
+                  :value="item.option_id" :disabled="item.out_of_stock"
                   :style="item.out_of_stock ? 'opacity: 0.5;' : ''"
                 >
-                  <span style="float: left">{{ item.name }}<el-tag v-if="item.out_of_stock" type="danger" size="small" style="margin-left: 6px;">库存为0</el-tag></span>
+                  <span style="float: left">{{ item.name }}<el-tag v-if="item.out_of_stock" type="danger" size="small" style="margin-left: 6px;">不可选</el-tag></span>
                   <span style="float: right; color: #8492a6; font-size: 13px">
                     {{ item.specification }} | {{ (item.type === 1 || item.type === 3) ? '库存: ' + item.stock + ' | ' : '' }}{{ item.option_label }}: ¥{{ item.display_price.toFixed(2) }}
                   </span>
@@ -111,12 +111,6 @@
             <el-table :data="prescriptionItems" style="width: 100%; margin-top: 20px" border size="small">
               <el-table-column prop="name" label="药品名称" min-width="120" />
               <el-table-column prop="specification" label="规格" width="100" />
-              <el-table-column label="零散用药" width="80">
-                <template #default="scope">
-                  <el-checkbox v-model="scope.row.is_scattered" v-if="scope.row.type === 1" @change="(val) => { if (val) scope.row.days = 2; else scope.row.days = 1; }" />
-                  <span v-else style="color: #909399; font-size: 12px;">-</span>
-                </template>
-              </el-table-column>
               <el-table-column label="用法/用量" min-width="180">
                 <template #default="scope">
                   <div class="usage-inputs" v-if="scope.row.type === 1">
@@ -243,7 +237,7 @@
                         v-for="item in ivDrugOptions"
                         :key="item.option_id"
                         :label="`${item.name} [${item.specification}] (${item.option_label}) - ¥${item.display_price.toFixed(2)}`"
-                        :value="item.option_id"
+                        :value="item.option_id" :disabled="item.out_of_stock"
                       />
                     </el-select>
                   </div>
@@ -429,12 +423,12 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import request from '@/api/request'
+import { saleOptions } from '@/utils/saleOptions'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { calcScatteredQuantity } from '@/utils/prescription'
 
 const route = useRoute()
 const router = useRouter()
@@ -818,72 +812,7 @@ const searchDrugs = async (query) => {
     const res = await request.get('/doctor/drugs/search', {
       params: { keyword: query }
     })
-    const options = []
-    ;(res.data || []).forEach(d => {
-      if (d.variant_type === 'retail') {
-        options.push({
-          ...d,
-          option_id: `${d.id}:variant`,
-          option_label: '零散',
-          display_price: d.price,
-          is_scattered: false,
-          maxStock: d.stock
-        })
-        return
-      }
-      if (d.variant_type === 'pack') {
-        options.push({
-          ...d,
-          option_id: `${d.id}:variant`,
-          option_label: '整装',
-          display_price: d.price,
-          is_scattered: false,
-          maxStock: d.stock
-        })
-        return
-      }
-      if (d.variant_type === 'service') {
-        options.push({
-          ...d,
-          option_id: `${d.id}:variant`,
-          option_label: '项目',
-          display_price: d.price,
-          is_scattered: false,
-          maxStock: 999
-        })
-        return
-      }
-      if (d.variant_type === 'consumable') {
-        options.push({
-          ...d,
-          option_id: `${d.id}:consumable`,
-          option_label: '耗材',
-          display_price: d.price,
-          is_scattered: false,
-          maxStock: d.stock
-        })
-        return
-      }
-      options.push({
-        ...d,
-        option_id: `${d.id}:whole`,
-        option_label: '整装',
-        display_price: d.price,
-        is_scattered: false,
-        maxStock: d.stock
-      })
-      if (d.has_scattered && d.scattered_price != null) {
-        const conv = d.conversion_rate || 1
-        options.push({
-          ...d,
-          option_id: `${d.id}:scattered`,
-          option_label: '零散',
-          display_price: d.scattered_price,
-          is_scattered: true,
-          maxStock: (d.stock || 0) * conv
-        })
-      }
-    })
+    const options = saleOptions(res.data || [])
     drugOptions.value = options
   } catch (error) {
     console.error(error)
@@ -902,7 +831,7 @@ const handleDrugSelect = (val) => {
       prescriptionItems.value.push({
         id: drug.id,
         option_id: drug.option_id,
-        name: drug.name,
+        name: drug.name + ' · ' + drug.option_label,
         type: drug.type,
         specification: drug.specification,
         price: Math.round(drug.display_price * 100) / 100,
@@ -913,7 +842,7 @@ const handleDrugSelect = (val) => {
         dosage: '',
         frequency: drug.type === 1 ? '每日3次' : '',
         timing: drug.type === 1 ? '餐后' : '',
-        days: drug.is_scattered ? 2 : 1
+        days: 1
       })
     }
   }
@@ -931,23 +860,7 @@ const searchIvDrugs = async (query) => {
     const res = await request.get('/doctor/drugs/search', {
       params: { keyword: query }
     })
-    const options = []
-    ;(res.data || []).forEach(d => {
-      if (d.variant_type === 'retail') {
-        options.push({ ...d, option_id: `${d.id}:variant`, option_label: '零散', display_price: d.price, is_scattered: false, maxStock: d.stock })
-        return
-      }
-      if (d.variant_type === 'pack') {
-        options.push({ ...d, option_id: `${d.id}:variant`, option_label: '整装', display_price: d.price, is_scattered: false, maxStock: d.stock })
-        return
-      }
-      if (d.variant_type === 'service' || d.variant_type === 'consumable') return
-      options.push({ ...d, option_id: `${d.id}:whole`, option_label: '整装', display_price: d.price, is_scattered: false, maxStock: d.stock })
-      if (d.has_scattered && d.scattered_price != null) {
-        const conv = d.conversion_rate || 1
-        options.push({ ...d, option_id: `${d.id}:scattered`, option_label: '零散', display_price: d.scattered_price, is_scattered: true, maxStock: (d.stock || 0) * conv })
-      }
-    })
+    const options = saleOptions(res.data || [], true)
     ivDrugOptions.value = options
   } catch (error) {
     console.error(error)
@@ -968,7 +881,7 @@ const handleIvDrugSelect = (groupIdx, val) => {
   group.items.push({
     id: drug.id,
     option_id: drug.option_id,
-    name: drug.name,
+    name: drug.name + ' · ' + drug.option_label,
     type: drug.type,
     specification: drug.specification,
     price: Math.round(drug.display_price * 100) / 100,
@@ -980,23 +893,6 @@ const handleIvDrugSelect = (groupIdx, val) => {
     infusion_method: '静脉滴注'
   })
 }
-
-// 监听处方项目变化，自动计算零散药物数量
-watch(
-  prescriptionItems,
-  (newItems) => {
-    newItems.forEach(item => {
-      if (item.type === 1 && item.is_scattered) {
-        // 依据用量/频次/天数自动计算总数量（用量无法解析时保持不变）
-        const quantity = calcScatteredQuantity(item.dosage, item.frequency, item.days || 1)
-        if (quantity != null) {
-          item.quantity = quantity
-        }
-      }
-    })
-  },
-  { deep: true }
-)
 
 const resetForm = () => {
   visitForm.value = {
