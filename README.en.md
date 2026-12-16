@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Link verified legacy records and preserve historical transactions](docs/库存重构开发日志.md)
+
 - [Unify sale options and show the planned split during review](docs/库存重构开发日志.md)
 
 - [Count physical loose units and replenish matching batches](docs/库存重构开发日志.md)

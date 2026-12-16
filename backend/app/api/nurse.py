@@ -38,7 +38,6 @@ from backend.app.services.drug_stock import (
     compute_initial_stocks,
     new_group_code,
     parse_min_sale_unit,
-    recompute_variant_stocks,
     validate_pack_spec,
     validate_prices,
 )
@@ -380,6 +379,80 @@ def inbound_stock():
 
         return jsonify({"data": {"drug_id": drug.id}}), 201
 
+    return _register_batch(data, name, batch_no, inbound_qty, user_id)
+
+
+@bp.route('/nurse/inventory/link', methods=['POST'])
+@role_required('nurse')
+@serialized_stock_mutation
+def link_inventory():
+    data = request.get_json()
+    if not isinstance(data, dict) or data.get("confirmed") is not True:
+        return jsonify({"msg": "须核实同一药品、厂家、批号、效期和整散实物"}), 400
+    ids = [data.get("pack_id")]
+    if data.get("retail_id") is not None:
+        ids.append(data["retail_id"])
+    if any(type(key) is not int for key in ids) or len(ids) != len(set(ids)):
+        return jsonify({"msg": "整散记录无效"}), 400
+    rows = Drug.query.filter(Drug.id.in_(ids)).order_by(Drug.id).with_for_update().all()
+    sources = {row.id: row for row in rows}
+    batch = data.get("batch_no")
+    expiry = data.get("expiry_date")
+    if (not isinstance(batch, str) or not batch.strip() or len(batch) > 50 or not isinstance(expiry, str)
+            or not expiry.strip() or len(rows) != len(ids)
+            or any(row.type != 1 or row.status != 1 or row.stock_group_code or row.variant_type
+                   or (row.batch_no and row.batch_no != batch)
+                   or (row.expiry_date and row.expiry_date.isoformat() != expiry)
+                   for row in rows)):
+        return jsonify({"msg": "只支持同批、同效期的在用独立药品，请核对原档"}), 400
+    pack, retail = sources[ids[0]], sources.get(data.get("retail_id"))
+    for row, field in [(pack, "expected_packs"), (retail, "expected_portions")]:
+        if type(data.get(field)) is not int or data[field] < 0 or data[field] != (row.stock if row else 0):
+            return jsonify({"msg": "实盘与账面不符，请先盘点"}), 400
+    if retail:
+        base = re.sub(r"[（(]?散[）)]?$", "", retail.name.strip())
+        if base != re.sub(r"[（(]?整[）)]?$", "", pack.name.strip()):
+            return jsonify({"msg": "整散品名不一致，不能自动关联"}), 400
+    try:
+        if any(not isinstance(data.get(k), str) or not 1 <= len(data[k]) <= 50
+               for k in ("pack_specification", "min_sale_unit")):
+            raise ValueError
+        spec = validate_pack_spec(data.get("pack_specification"))
+        unit = parse_min_sale_unit(data.get("min_sale_unit"))
+        if len(unit["unit_name"]) > 10 or len(spec["pack_unit"]) > 10 or len(pack.name) > 125:
+            raise ValueError
+        price = _parse_nonnegative_money(data.get("min_sale_price"), "min_sale_price")
+        if (pack.unit and pack.unit != spec["pack_unit"]) or (retail and retail.unit and retail.unit != unit["unit_name"]):
+            raise ValueError
+        if retail and retail.price != price:
+            raise ValueError
+        for row, parse, parsed in [(pack, validate_pack_spec, spec), (retail, parse_min_sale_unit, unit)]:
+            if row and row.specification:
+                try:
+                    original = parse(row.specification)
+                except ValidationError:
+                    continue
+                if parsed != original:
+                    raise ValueError
+    except (ValidationError, ValueError, TypeError):
+        return jsonify({"msg": "请核对整散包装规格、计量单位及原散售价"}), 400
+    if PrescriptionItem.query.join(Visit, Visit.id == PrescriptionItem.visit_id).filter(
+        PrescriptionItem.drug_id.in_(ids), Visit.status.in_([VISIT_STATUS_PENDING, VISIT_STATUS_NURSE_VERIFIED])
+    ).first():
+        return jsonify({"msg": "仍有未完成处方，请处理后再关联"}), 409
+    payload = dict(data, retail_enabled=True, pack_price=pack.price, purchase_price=pack.purchase_price or 0)
+    try:
+        response, status = _register_batch(payload, pack.name, batch.strip(), pack.stock, get_jwt_identity(),
+                                           (pack, retail) if retail else (pack,))
+        if status != 201:
+            db.session.rollback()
+        return response, status
+    except Exception:
+        db.session.rollback()
+        raise
+
+
+def _register_batch(data, name, batch_no, inbound_qty, user_id, sources=()):
     pack_spec = (data.get("pack_specification") or "").strip()
     try:
         pack_meta = validate_pack_spec(pack_spec)
@@ -422,7 +495,13 @@ def inbound_stock():
         return jsonify({"msg": "Invalid purchase_price", "field": "purchase_price"}), 400
 
     try:
-        qty_info = compute_initial_stocks(inbound_qty, pack_amount, retail_amount if retail_enabled else None)
+        if sources:
+            total = inbound_qty * pack_amount + data["expected_portions"] * retail_amount
+            qty_info = dict(packs=inbound_qty, total_units=total, retail_units=total // retail_amount)
+        else:
+            qty_info = compute_initial_stocks(inbound_qty, pack_amount, retail_amount if retail_enabled else None)
+        if qty_info["total_units"] > _MAX_STOCK_VALUE or pack_amount > _MAX_STOCK_VALUE:
+            return jsonify({"msg": "包装量或库存超出系统上限"}), 400
     except ValidationError as e:
         return jsonify({"msg": e.message, "field": e.field}), 400
 
@@ -437,6 +516,14 @@ def inbound_stock():
         if expiry_val < local_now().date():
             return jsonify({"msg": "expiry_date cannot be in the past"}), 400
 
+    group_code = new_group_code()
+    for source in sources:
+        db.session.add(InventoryRecord(
+            drug_id=source.id, nurse_id=int(user_id), old_stock=source.stock, new_stock=0,
+            operation_type=INVENTORY_OPERATION_ADJUSTMENT, remark=f"整散转出 {group_code}", timestamp=utcnow(),
+        ))
+        source.stock, source.status, source.variant_type = 0, 0, "transferred"
+    db.session.flush()
     existing_pack = Drug.query.filter(
         Drug.type == 1,
         Drug.name == name,
@@ -448,7 +535,6 @@ def inbound_stock():
     if existing_pack:
         return jsonify({"msg": "Duplicate drug batch (pack)", "data": {"drug_id": existing_pack.id}}), 409
 
-    group_code = new_group_code()
     base_name = name
 
     pack_drug = Drug(
@@ -521,12 +607,14 @@ def inbound_stock():
     db.session.add(group)
     db.session.flush()
 
-    stocks = recompute_variant_stocks(group.total_units, group.pack_amount, group.retail_amount)
+    if sources:
+        pack_drug.storage_location = sources[0].storage_location
+        retail_drug.storage_location = sources[-1].storage_location
+    operation = INVENTORY_OPERATION_ADJUSTMENT if sources else INVENTORY_OPERATION_INBOUND
+    action = "整散转入" if sources else "入库"
     pack_old = 0
-    pack_drug.stock = stocks["pack_stock"]
     if retail_drug is not None:
         retail_old = 0
-        retail_drug.stock = stocks["retail_stock"]
     else:
         retail_old = None
 
@@ -537,8 +625,8 @@ def inbound_stock():
             nurse_id=int(user_id),
             old_stock=pack_old,
             new_stock=pack_drug.stock,
-            operation_type=INVENTORY_OPERATION_INBOUND,
-            remark=f"入库 批次:{batch_no}",
+            operation_type=operation,
+            remark=f"{action} 批次:{batch_no}",
             timestamp=now,
         )
     )
@@ -549,19 +637,20 @@ def inbound_stock():
                 nurse_id=int(user_id),
                 old_stock=retail_old,
                 new_stock=retail_drug.stock,
-                operation_type=INVENTORY_OPERATION_INBOUND,
-                remark=f"入库(散) 批次:{batch_no}",
+                operation_type=operation,
+                remark=f"{action}(散) 批次:{batch_no}",
                 timestamp=now,
             )
         )
 
     log = OperationLog(
         user_id=int(user_id),
-        action_type='nurse_inbound',
+        action_type='stock_transfer' if sources else 'nurse_inbound',
         target_type='drug',
         target_id=pack_drug.id,
-        summary=f"入库药品: {base_name} ({pack_spec}) 批次:{batch_no}",
+        summary=f"{action}药品: {base_name} ({pack_spec}) 批次:{batch_no}",
         details=json.dumps({
+            "source_ids": [row.id for row in sources],
             "base_name": base_name,
             "pack_spec": pack_spec,
             "batch_no": batch_no,
@@ -602,7 +691,7 @@ def update_inventory():
 
     drug = Drug.query.filter_by(id=drug_id).with_for_update().first_or_404()
     user_id = get_jwt_identity()
-    if drug.stock_group_code:
+    if drug.stock_group_code or drug.variant_type == "transferred":
         return jsonify({"msg": "Grouped stock item cannot be adjusted via inventory endpoint"}), 400
 
     try:
@@ -2185,6 +2274,8 @@ def revoke_visit(visit_id):
         for item in items:
             if item.drug is None:
                 continue
+            if item.drug.variant_type == "transferred":
+                raise ValueError("旧库存已转出，不能撤销至原档，请核对原批次")
             is_stock_item = item.drug.type in (1, 3) or item.drug.type is None
             if not is_stock_item:
                 continue  # 诊疗项目不涉及库存

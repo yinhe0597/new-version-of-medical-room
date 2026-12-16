@@ -63,8 +63,10 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="150" fixed="right">
+            <el-table-column label="操作" width="190" fixed="right">
               <template #default="scope">
+                <el-button v-if="scope.row.type === 1 && !scope.row.stock_group_code && !scope.row.variant_type"
+                  size="small" @click="openLink(scope.row)">关联拆零</el-button>
                 <el-button v-if="scope.row.variant_type === 'pack'" size="small" @click="refill(scope.row)">补货</el-button>
                 <el-button type="primary" size="small" @click="openInventoryDialog(scope.row)">
                   盘点
@@ -386,7 +388,32 @@
         </template>
       </el-dialog>
 
-      <!-- 联合盘点弹窗 (整散库存组药品) -->
+      <el-dialog v-model="linkVisible" title="核对旧库存并启用拆零" width="560px">
+      <el-alert type="warning" :closable="false" title="原记录将停用并保留历史。旧单不能直接撤销至原档。请先完成待处理处方并清点库存。" />
+      <el-form label-width="125px" v-if="currentDrug">
+        <el-form-item label="原封整装">{{ currentDrug.name }} · {{ currentDrug.specification }} · 账面 {{ currentDrug.stock }} {{ currentDrug.unit }}</el-form-item>
+        <el-form-item label="独立散装原档">
+          <el-select v-model="linkForm.retail_id" filterable remote clearable :remote-method="searchLoose" @change="selectLoose" placeholder="搜索原散装记录，零库存也应关联。无原档才留空">
+            <el-option v-for="row in looseRows" :key="row.id" :value="row.id"
+              :label="[row.name, row.specification, row.batch_no, row.expiry_date, '账面 ' + row.stock + ' 份', '¥' + row.price].join(' · ')" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="批号"><el-input v-model.trim="linkForm.batch_no" maxlength="50" /></el-form-item>
+        <el-form-item label="有效期"><el-date-picker v-model="linkForm.expiry_date" value-format="YYYY-MM-DD" /></el-form-item>
+        <el-form-item label="整装规格"><el-input v-model.trim="linkForm.pack_specification" maxlength="50" placeholder="例如 10片/盒" /></el-form-item>
+        <el-form-item label="每份散售规格"><el-input v-model.trim="linkForm.min_sale_unit" maxlength="20" placeholder="例如 1片" /></el-form-item>
+        <el-form-item label="每份售价"><el-input-number v-model="linkForm.min_sale_price" :min="0.01" :precision="2" :disabled="!!linkForm.retail_id" /></el-form-item>
+        <el-form-item label="原封实盘件数"><el-input-number v-model="linkForm.expected_packs" :min="0" step-strictly /></el-form-item>
+        <el-form-item label="已拆实盘份数"><el-input-number v-model="linkForm.expected_portions" :min="0" step-strictly /></el-form-item>
+        <el-checkbox v-model="linkForm.confirmed">已核对同一药品、厂家、批次、效期、换算、售价和全部散存</el-checkbox>
+      </el-form>
+      <template #footer>
+        <el-button @click="linkVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!linkForm.confirmed" :loading="submitting" @click="submitLink">确认转入共享库存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 联合盘点弹窗 (整散库存组药品) -->
       <el-dialog
         v-model="groupDialogVisible"
         title="整散联合盘点"
@@ -609,6 +636,49 @@ const openInventoryDialog = (drug) => {
     form.value.new_stock = drug.stock
     form.value.remark = ''
     dialogVisible.value = true
+  }
+}
+
+const linkVisible = ref(false)
+const looseRows = ref([])
+const linkForm = ref({})
+let looseQuery = 0
+const searchLoose = async (keyword) => {
+  const query = ++looseQuery
+  const res = await request.get('/nurse/drugs', { params: { keyword, size: 50 } })
+  if (query === looseQuery) {
+    looseRows.value = res.data.filter(d => d.type === 1 && !d.stock_group_code && !d.variant_type && d.id !== currentDrug.value.id)
+  }
+}
+const openLink = (row) => {
+  currentDrug.value = row
+  looseRows.value = []
+  linkForm.value = {
+    pack_id: row.id, retail_id: null, batch_no: row.batch_no, expiry_date: row.expiry_date,
+    pack_specification: row.specification, min_sale_unit: '', min_sale_price: row.scattered_price,
+    expected_packs: undefined, expected_portions: undefined, confirmed: false
+  }
+  linkVisible.value = true
+  searchLoose(row.name.replace(/[（(]?整[）)]?$/, ''))
+}
+const selectLoose = id => {
+  const row = looseRows.value.find(d => d.id === id)
+  linkForm.value.min_sale_unit = row?.specification || ''
+  linkForm.value.min_sale_price = row?.price ?? currentDrug.value.scattered_price
+  linkForm.value.expected_portions = undefined
+  linkForm.value.confirmed = false
+}
+const submitLink = async () => {
+  submitting.value = true
+  try {
+    await request.post('/nurse/inventory/link', { ...linkForm.value, retail_id: linkForm.value.retail_id || null })
+    linkVisible.value = false
+    ElMessage.success('已转入共享库存')
+    findBatch(currentDrug.value.name)
+  } catch (err) {
+    ElMessage.error(err.msg || '关联失败')
+  } finally {
+    submitting.value = false
   }
 }
 

@@ -1214,6 +1214,8 @@ def create_drug():
 @serialized_stock_mutation
 def update_drug(id):
     drug = Drug.query.filter_by(id=id).with_for_update().first_or_404()
+    if drug.variant_type == "transferred":
+        return jsonify({"msg": "已转出记录仅供历史查询"}), 400
     data = request.get_json() or {}
 
     if drug.stock_group_code:
@@ -1337,6 +1339,8 @@ def update_drug(id):
 def drug_inbound(drug_id):
     """药品入库（进货/补货）"""
     drug = Drug.query.filter_by(id=drug_id).with_for_update().first_or_404()
+    if drug.variant_type == "transferred":
+        return jsonify({"msg": "已转出记录仅供历史查询"}), 400
     data = request.get_json() or {}
 
     try:
@@ -1382,6 +1386,8 @@ def drug_inbound(drug_id):
 @serialized_stock_mutation
 def delete_drug(id):
     drug = Drug.query.filter_by(id=id).with_for_update().first_or_404()
+    if drug.variant_type == "transferred":
+        return jsonify({"msg": "已转出记录仅供历史查询"}), 400
     if drug.stock_group_code:
         return jsonify({"msg": "整散库存组药品不支持直接删除，请先停用或由管理员做库存组清理"}), 400
     log = OperationLog(

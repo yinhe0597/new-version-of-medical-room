@@ -158,3 +158,47 @@ class DispensingTests(unittest.TestCase):
         self.p.stock = 0
         db.session.commit()
         self.assertTrue(detail()["stock_error"])
+
+    def legacy(self, loose=0):
+        pack = Drug(type=1, name="旧A", batch_no="OLD", specification="10片/盒", unit="盒",
+                    price=10, purchase_price=5, stock=2)
+        retail = Drug(type=1, name="旧A散", batch_no="OLD", specification="1片", unit="片",
+                      price=1.2, stock=loose)
+        db.session.add_all([pack, retail])
+        db.session.commit()
+        return pack, retail, dict(pack_id=pack.id, retail_id=retail.id, expected_packs=2, expected_portions=loose,
+                                  batch_no="OLD", pack_specification="10片/盒", min_sale_unit="1片",
+                                  min_sale_price=1.2, expiry_date=self.payload["expiry_date"], confirmed=True)
+
+    def test_empty_legacy_loose_can_sell_from_sealed_stock_after_review(self):
+        p, r, link = self.legacy()
+        old_visit, _ = self.pay((p, 1, False))
+        data = self.post("nurse/inventory/link", dict(link, expected_packs=1), 201)
+        self.assertEqual((p.status, r.status, p.stock, r.stock), (0, 0, 0, 0))
+        self.step(old_visit, "revoke", 400, reason="不能退到停用行")
+        g = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
+        self.assertEqual((g.pack_drug.stock, g.retail_drug.stock), (1, 10))
+        self.pay((g.retail_drug, 3, False))
+        self.assertEqual((g.pack_drug.stock, g.total_units), (0, 7))
+        self.post("nurse/inventory/link", link, 400)
+
+    def test_link_rejects_unverified_mismatches_and_open_orders(self):
+        p, r, link = self.legacy(12)
+        for override in [dict(batch_no="wrong"), dict(confirmed=False), dict(expected_portions=10),
+                         dict(pack_specification="20片/盒"), dict(min_sale_unit="2片")]:
+            self.post("nurse/inventory/link", dict(link, **override), 400)
+        self.order((r, 1, False))
+        self.post("nurse/inventory/link", link, 409)
+        self.assertEqual((p.stock, r.stock, p.status, r.status), (2, 12, 1, 1))
+
+    def test_transfer_counts_all_open_stock_without_fake_inbound(self):
+        p, r, link = self.legacy(12)
+        self.post("nurse/inventory/link", dict(link, min_sale_price=0.1), 400)
+        self.assertEqual((p.stock, r.stock, p.status, r.status), (2, 12, 1, 1))
+        data = self.post("nurse/inventory/link", link, 201)
+        g = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
+        self.assertEqual((g.pack_drug.stock, g.retail_drug.stock, g.total_units), (2, 32, 32))
+        from backend.app.api.nurse import _compute_monthly_report
+        day = local_now().date().isoformat()
+        row = next(row for row in _compute_monthly_report(day, day)[0] if row.get("stock_group_code") == g.group_code)
+        self.assertEqual((row["inbound"], row["adjustment"]), (0, 32))
