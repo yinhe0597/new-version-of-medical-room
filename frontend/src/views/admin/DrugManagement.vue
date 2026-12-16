@@ -38,7 +38,8 @@
           <template #default="scope">
             <el-tag v-if="scope.row.variant_type === 'pack'">整装</el-tag>
             <el-tag v-else-if="scope.row.variant_type === 'retail'" type="warning">零散</el-tag>
-            <el-tag v-else-if="scope.row.variant_type === 'consumable'" type="info">耗材</el-tag>
+            <el-tag v-else-if="scope.row.variant_type === 'transferred'" type="info">已转出</el-tag>
+              <el-tag v-else-if="scope.row.variant_type === 'consumable'" type="info">耗材</el-tag>
             <span v-else>-</span>
           </template>
         </el-table-column>
@@ -54,12 +55,12 @@
             ¥ {{ scope.row.price.toFixed(2) }}
           </template>
         </el-table-column>
-        <el-table-column prop="scattered_price" label="零卖单价" width="80" v-if="!isNurse">
+        <el-table-column prop="scattered_price" label="旧零卖价" width="80" v-if="!isNurse">
           <template #default="scope">
-            {{ scope.row.has_scattered ? '¥ ' + scope.row.scattered_price.toFixed(4) : '-' }}
+            {{ scope.row.has_scattered && scope.row.scattered_price != null ? '¥ ' + scope.row.scattered_price.toFixed(4) : '-' }}
           </template>
         </el-table-column>
-        <el-table-column prop="conversion_rate" label="转换率" width="80">
+        <el-table-column prop="conversion_rate" label="旧转换率" width="80">
           <template #default="scope">
             {{ scope.row.has_scattered ? scope.row.conversion_rate : '-' }}
           </template>
@@ -89,6 +90,8 @@
         </el-table-column>
         <el-table-column label="操作" width="180">
           <template #default="scope">
+            <span v-if="scope.row.variant_type === 'transferred'">历史档案</span>
+            <template v-else>
             <el-button size="small" @click="openEditDialog(scope.row)">编辑</el-button>
             <el-button 
               v-if="!scope.row.stock_group_code && scope.row.status === 1"
@@ -108,6 +111,7 @@
               type="danger" 
               @click="handleRealDelete(scope.row)" 
             >删除</el-button>
+            </template>
           </template>
         </el-table-column>
       </el-table>
@@ -168,15 +172,8 @@
         <el-form-item label="零售价" prop="price">
           <el-input-number v-model="form.price" :min="0" :precision="2" :step="0.1" />
         </el-form-item>
-        <el-form-item label="支持零卖" prop="has_scattered" v-if="form.type === 1 && !isGroupedStock">
-          <el-switch v-model="form.has_scattered" />
-        </el-form-item>
-        <el-form-item label="零卖价" prop="scattered_price" v-if="form.type === 1 && form.has_scattered && !isGroupedStock">
-          <el-input-number v-model="form.scattered_price" :min="0" :precision="4" :step="0.01" />
-        </el-form-item>
-        <el-form-item label="转换率" prop="conversion_rate" v-if="form.type === 1 && form.has_scattered && !isGroupedStock">
-          <el-input-number v-model="form.conversion_rate" :min="1" :step="1" placeholder="1整件=多少零卖单位" />
-        </el-form-item>
+        <el-alert v-if="form.type === 1 && !isGroupedStock" :closable="false" type="info"
+          title="这里按独立库存登记。需要拆零时，请在护士入库时启用零售，或在库存盘点中核实并关联原档。" />
         <el-form-item :label="isEdit ? '现有库存' : '初始库存'" prop="stock" v-if="form.type === 1 || form.type === 3">
           <el-input-number v-model="form.stock" :min="0" :step="1" :disabled="isEdit || isGroupedStock" />
         </el-form-item>
@@ -420,16 +417,6 @@ const handleTypeChange = (val) => {
   }
 }
 
-watch(
-  () => form.value.has_scattered,
-  (val) => {
-    if (!val) {
-      form.value.scattered_price = null
-      form.value.conversion_rate = null
-    }
-  }
-)
-
 let lastKeyword = ''
 let drugRequest = 0
 const fetchDrugs = async () => {
@@ -531,16 +518,10 @@ const submitForm = async () => {
       submitting.value = true
       try {
         const payload = { ...form.value }
-        if (payload.type === 2) {
-          payload.stock = -1
-          payload.has_scattered = false
-          payload.scattered_price = null
-          payload.conversion_rate = null
-        }
-        if (!payload.has_scattered) {
-          payload.scattered_price = null
-          payload.conversion_rate = null
-        }
+        if (payload.type === 2) payload.stock = -1
+        delete payload.has_scattered
+        delete payload.scattered_price
+        delete payload.conversion_rate
         if (payload.stock_group_code) {
           const allowedFields = new Set(['id', 'price', 'storage_location'])
           if (payload.variant_type !== 'retail') {

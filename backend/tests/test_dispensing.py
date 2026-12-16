@@ -12,7 +12,14 @@ from backend.tests.test_drug_inbound_stock import TestConfig
 
 class DispensingTests(unittest.TestCase):
     def setUp(self):
-        self.app = create_app(TestConfig)
+        config = TestConfig()
+        if self._testMethodName == "test_concurrent_checkouts_and_atomic_rollback":
+            from pathlib import Path
+            from tempfile import TemporaryDirectory
+            temp = TemporaryDirectory()
+            self.addCleanup(temp.cleanup)
+            config.SQLALCHEMY_DATABASE_URI = "sqlite:///" + (Path(temp.name) / "stock.db").as_posix()
+        self.app = create_app(config)
         self.ctx = self.app.app_context()
         self.ctx.push()
         db.create_all()
@@ -38,6 +45,7 @@ class DispensingTests(unittest.TestCase):
     def tearDown(self):
         db.session.remove()
         db.drop_all()
+        db.engine.dispose()
         self.ctx.pop()
 
     def post(self, path, payload, status=200, role=None):
@@ -254,3 +262,36 @@ class DispensingTests(unittest.TestCase):
             self.assertEqual(sorted(pool.map(execute, visits)), [200, 400])
         self.assertEqual(Payment.query.count(), 1)
         self.assertEqual(DrugStockGroup.query.one().total_units, 5)
+
+    def test_cannot_reintroduce_price_based_conversion(self):
+        payload = dict(name="测试", specification="10片/盒", unit="盒", price=10, stock=2)
+        split = dict(has_scattered=True, scattered_price=1.2, conversion_rate=10)
+        self.post("admin/drugs", dict(payload, **split), 400)
+        data = self.post("admin/drugs", payload, 201)
+        response = self.client.put("/api/admin/drugs/" + str(data["id"]), headers=self.headers["admin"], json=split)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(db.session.get(Drug, data["id"]).has_scattered)
+
+    def test_csv_and_excel_do_not_import_ambiguous_split_rows(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+
+        def upload(path, file, name):
+            result = self.client.post("/api/admin/drugs/" + path, headers=self.headers["admin"],
+                                      data={"file": (file, name)})
+            self.assertEqual(result.status_code, 200, result.get_json())
+            self.assertEqual(result.get_json()["data"]["failed"], 1)
+        csv = "name,specification,unit,price,stock,has_scattered,conversion_rate,scattered_price\nX,10片/盒,盒,10,2,1,10,1.2\n"
+        upload("import", BytesIO(csv.encode()), "legacy.csv")
+        same = "name,specification,unit,price,stock,batch_no\n模拟A,10片/盒,盒,10,2,Lot\n"
+        upload("import", BytesIO(same.encode()), "same.csv")
+        self.assertEqual(Drug.query.filter_by(name="模拟A").count(), 1)
+        book = Workbook()
+        book.active.append(["序号", "药  名", "规格", "单位", "散装价", "购进价", "盒装价"])
+        book.active.append([1, "X", "10片/盒", "盒", None, 5, 10])
+        book.active.append([1, "X散", "1片", "片", 12, 0.5, 1.2])
+        stream = BytesIO()
+        book.save(stream)
+        stream.seek(0)
+        upload("import_xls", stream, "legacy.xlsx")
+        self.assertIsNone(Drug.query.filter_by(name="X").first())

@@ -1100,6 +1100,13 @@ def get_drugs():
         }
     }), 200
 
+def _managed_batch_exists(name, specification, batch):
+    return Drug.query.filter(
+        Drug.name == name, Drug.specification == specification, Drug.batch_no == batch,
+        db.or_(Drug.stock_group_code.isnot(None), Drug.variant_type == "transferred"),
+    ).first() is not None
+
+
 @bp.route('/admin/drugs', methods=['POST'])
 @role_required(['admin', 'nurse'])
 @serialized_stock_mutation
@@ -1112,6 +1119,9 @@ def create_drug():
         return jsonify({"msg": "Invalid type", "field": "type"}), 400
     if drug_type not in (1, 2, 3):
         return jsonify({"msg": "Invalid type", "field": "type"}), 400
+
+    if drug_type == 1 and _managed_batch_exists(data.get("name"), data.get("specification"), data.get("batch_no")):
+        return jsonify({"msg": "该批次已建立整散档案，请在库存盘点中按整装补货"}), 409
 
     if drug_type == 1 or drug_type == 3:
         required_fields = ['name', 'specification', 'unit', 'price', 'stock']
@@ -1130,13 +1140,8 @@ def create_drug():
         price = _nonnegative_float(data['price'], 'price')
         purchase_price = _nonnegative_float(data.get('purchase_price', 0), 'purchase_price')
         stock = _nonnegative_int(data.get('stock', 0), 'stock') if drug_type in (1, 3) else -1
-        scattered_price = None
-        conversion_rate = None
-        if data.get('has_scattered') and drug_type == 1:
-            scattered_price = _nonnegative_float(data.get('scattered_price'), 'scattered_price')
-            conversion_rate = _nonnegative_int(data.get('conversion_rate'), 'conversion_rate')
-            if scattered_price <= 0 or conversion_rate <= 0:
-                raise ValueError('scattered_price')
+        if data.get('has_scattered') or data.get('scattered_price') or data.get('conversion_rate'):
+            return jsonify({"msg": "请使用护士入库录入或库存盘点中的关联拆零"}), 400
     except ValueError as exc:
         return jsonify({"msg": "价格、库存或拆零参数不合法", "field": str(exc)}), 400
 
@@ -1163,9 +1168,6 @@ def create_drug():
         unit=data['unit'],
         purchase_price=purchase_price,
         price=price,
-        has_scattered=data.get('has_scattered', False) if drug_type != 3 else False,
-        scattered_price=scattered_price,
-        conversion_rate=conversion_rate,
         stock=stock,
         status=data.get('status', 1),
         batch_no=data.get('batch_no'),
@@ -1242,12 +1244,9 @@ def update_drug(id):
             data.pop('stock')
         if 'stock' in data:
             data['stock'] = _nonnegative_int(data['stock'], 'stock')
-        if data.get('scattered_price') not in (None, ''):
-            data['scattered_price'] = _nonnegative_float(data['scattered_price'], 'scattered_price')
-        if data.get('conversion_rate') not in (None, ''):
-            data['conversion_rate'] = _nonnegative_int(data['conversion_rate'], 'conversion_rate')
-            if data['conversion_rate'] <= 0:
-                raise ValueError('conversion_rate')
+        if any(key in data and data[key] != getattr(drug, key)
+               for key in ('has_scattered', 'scattered_price', 'conversion_rate')):
+            return jsonify({"msg": "旧拆零参数只读，请在库存盘点中关联拆零"}), 400
     except (TypeError, ValueError) as exc:
         return jsonify({"msg": "价格、库存或类型参数不合法", "field": str(exc)}), 400
 
@@ -1276,9 +1275,6 @@ def update_drug(id):
     if 'unit' in data: drug.unit = data['unit']
     if 'purchase_price' in data: drug.purchase_price = data['purchase_price']
     if 'price' in data: drug.price = data['price']
-    if 'has_scattered' in data: drug.has_scattered = data['has_scattered']
-    if 'scattered_price' in data: drug.scattered_price = data['scattered_price'] if data['scattered_price'] not in (None, '') else None
-    if 'conversion_rate' in data: drug.conversion_rate = data['conversion_rate'] if data['conversion_rate'] not in (None, '') else None
     if 'stock' in data: drug.stock = data['stock']
     if 'status' in data: drug.status = int(data['status'])
     if 'batch_no' in data: drug.batch_no = data['batch_no'] or None
@@ -1446,6 +1442,7 @@ def import_drugs():
 
         success_count = 0
         error_count = 0
+        split_rows = []
 
         for row in csv_input:
             savepoint = db.session.begin_nested()
@@ -1455,11 +1452,10 @@ def import_drugs():
                 unit = (row.get('unit') or '').strip()
                 purchase_price = _nonnegative_float(row.get('purchase_price') or 0.0, 'purchase_price')
                 price = _nonnegative_float(row.get('price') or 0.0, 'price')
-                has_scattered = str(row.get('has_scattered', '')).strip() == '1'
-                scattered_price = _nonnegative_float(row.get('scattered_price'), 'scattered_price') if row.get('scattered_price') else None
-                conversion_rate = _nonnegative_int(row.get('conversion_rate'), 'conversion_rate') if row.get('conversion_rate') else None
-                if conversion_rate is not None and conversion_rate <= 0:
-                    raise ValueError('conversion_rate')
+                if (str(row.get("has_scattered") or "").strip().lower() not in ("", "0", "false")
+                        or row.get("conversion_rate") or row.get("scattered_price")):
+                    split_rows.append(csv_input.line_num)
+                    raise ValueError("旧整散数据需核实")
                 batch_no = (row.get('batch_no') or '').strip() or None
                 inbound_at = (row.get('inbound_at') or '').strip() or None
                 expiry_raw = (row.get('expiry_date') or '').strip()
@@ -1475,6 +1471,9 @@ def import_drugs():
                     error_count += 1
                     continue
 
+                if _managed_batch_exists(name, specification, batch_no):
+                    split_rows.append(csv_input.line_num)
+                    raise ValueError("已有整散批次")
                 existing = Drug.query.filter(
                     Drug.type == 1,
                     Drug.name == name,
@@ -1489,9 +1488,6 @@ def import_drugs():
                     existing.stock = old_stock_existing + stock
                     existing.purchase_price = purchase_price
                     existing.price = price
-                    existing.has_scattered = has_scattered
-                    existing.scattered_price = scattered_price
-                    existing.conversion_rate = conversion_rate
                     if inbound_at:
                         existing.inbound_at = parse_local_datetime(inbound_at)
                     existing.status = 1
@@ -1512,9 +1508,6 @@ def import_drugs():
                         unit=unit,
                         purchase_price=purchase_price,
                         price=price,
-                        has_scattered=has_scattered,
-                        scattered_price=scattered_price,
-                        conversion_rate=conversion_rate,
                         stock=stock,
                         status=1,
                         batch_no=batch_no,
@@ -1549,8 +1542,11 @@ def import_drugs():
             summary=f'CSV批量导入药品: 成功{success_count}条, 失败{error_count}条',
         ))
         db.session.commit()
+        msg = f"成功 {success_count}，失败 {error_count}"
+        if split_rows:
+            msg += f"。以下行号或序号请通过护士入库或关联拆零核实 {split_rows[:20]}"
         return jsonify({
-            "msg": f"Import completed. Success: {success_count}, Failed: {error_count}",
+            "msg": msg,
             "data": {"success": success_count, "failed": error_count}
         }), 200
 
@@ -1597,6 +1593,7 @@ def import_drugs_xls():
 
         success_count = 0
         error_count = 0
+        split_rows = []
 
         for seq, group in df.groupby('序号'):
             savepoint = db.session.begin_nested()
@@ -1610,31 +1607,14 @@ def import_drugs_xls():
                 spec = str(group.iloc[0].get('规格', '')).strip()
                 unit = str(group.iloc[0].get('单位', '')).strip()
                 
-                # Whole info
-                whole_row = group[group['散装价'].isna() | (group['散装价'] == '')]
-                if whole_row.empty:
-                    whole_row = group.iloc[[0]]
-                else:
-                    whole_row = whole_row.iloc[[0]]
+                if len(group) != 1 or group['散装价'].fillna('').astype(str).str.strip().ne('').any():
+                    split_rows.append(str(seq))
+                    raise ValueError("请核对整散数据，不能依据售价推算包装")
+                whole_row = group
 
                 purchase_price = _nonnegative_float(whole_row['购进价'].values[0], 'purchase_price') if pd.notnull(whole_row['购进价'].values[0]) else 0.0
                 price = _nonnegative_float(whole_row['盒装价'].values[0], 'price') if pd.notnull(whole_row['盒装价'].values[0]) else 0.0
                 
-                # Scattered info
-                scattered_row = group[group['散装价'].notna() & (group['散装价'] != '')]
-                has_scattered = not scattered_row.empty
-
-                scattered_price = None
-                conversion_rate = None
-
-                if has_scattered:
-                    scattered_price = _nonnegative_float(scattered_row['盒装价'].values[0], 'scattered_price')
-                    scattered_total = _nonnegative_float(scattered_row['散装价'].values[0], 'scattered_total')
-                    if scattered_price > 0:
-                        conversion_rate = int(round(scattered_total / scattered_price))
-                    else:
-                        conversion_rate = 1
-
                 stock = 0
                 if '库存' in group.columns:
                     val = group.iloc[0].get('库存')
@@ -1650,6 +1630,9 @@ def import_drugs_xls():
                     val = group.iloc[0].get('入库时间')
                     inbound_at = parse_local_datetime(val) if pd.notnull(val) else None
 
+                if _managed_batch_exists(base_name, spec, batch_no):
+                    split_rows.append(str(seq))
+                    raise ValueError("已有整散批次")
                 existing = Drug.query.filter(
                     Drug.type == 1,
                     Drug.name == base_name,
@@ -1665,9 +1648,6 @@ def import_drugs_xls():
                     existing.unit = unit
                     existing.price = price
                     existing.purchase_price = purchase_price
-                    existing.has_scattered = has_scattered
-                    existing.scattered_price = scattered_price
-                    existing.conversion_rate = conversion_rate
                     existing.status = 1
                     if stock > 0:
                         db.session.add(InventoryRecord(
@@ -1685,9 +1665,6 @@ def import_drugs_xls():
                         unit=unit,
                         price=price,
                         purchase_price=purchase_price,
-                        has_scattered=has_scattered,
-                        scattered_price=scattered_price,
-                        conversion_rate=conversion_rate,
                         stock=stock,
                         status=1,
                         batch_no=batch_no,
@@ -1720,8 +1697,11 @@ def import_drugs_xls():
             summary=f'Excel批量导入药品: 成功{success_count}条, 失败{error_count}条',
         ))
         db.session.commit()
+        msg = f"成功 {success_count}，失败 {error_count}"
+        if split_rows:
+            msg += f"。以下行号或序号请通过护士入库或关联拆零核实 {split_rows[:20]}"
         return jsonify({
-            "msg": f"Import completed. Success: {success_count}, Failed: {error_count}",
+            "msg": msg,
             "data": {"success": success_count, "failed": error_count}
         }), 200
     except Exception:
@@ -1738,7 +1718,7 @@ def get_drug_template():
     str_io = io.StringIO()
     cw = csv.writer(str_io)
     cw.writerow(['name', 'specification', 'unit', 'purchase_price', 'price', 'has_scattered', 'scattered_price', 'conversion_rate', 'stock', 'batch_no', 'inbound_at'])
-    cw.writerow(['示例药品', '10mg*10片', '盒', '8.5', '10.5', '1', '1.2', '10', '100', 'BATCH-001', '2026-03-01 10:30'])
+    cw.writerow(['示例药品', '10mg*10片', '盒', '8.5', '10.5', '0', '', '', '100', 'BATCH-001', '2026-03-01 10:30'])
     cw.writerow(['无库存无零卖示例', '100ml', '瓶', '12', '15', '0', '', '', '0', '', ''])
 
     si.write(str_io.getvalue().encode('utf-8'))
