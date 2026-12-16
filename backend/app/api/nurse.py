@@ -750,11 +750,16 @@ def update_inventory():
 
 def _save_group_counts(group, after, operation, remark):
     before = [(drug, drug.stock) for drug in (group.pack_drug, group.retail_drug) if drug]
+    primary, _ = _stock_group_ledger_variant(group)
+    delta = after.total_units - group.total_units
+    sealed = after.sealed_packs - group.pack_drug.stock
     apply_stock(group, after)
     now = utcnow()
     for drug, old in before:
         db.session.add(InventoryRecord(
             drug_id=drug.id, nurse_id=int(get_jwt_identity()), old_stock=old, new_stock=drug.stock,
+            base_delta=delta if drug.id == primary.id else 0,
+            sealed_delta=sealed if drug.id == primary.id else 0,
             operation_type=operation, remark=_inventory_remark(remark), timestamp=now,
         ))
     db.session.commit()
@@ -805,8 +810,8 @@ def update_group_inventory():
                 loose = portions * (stock.retail_amount or 1)
                 if loose >= stock.pack_amount:
                     raise ValueError("请使用新版联合盘点登记全部散存")
-            if loose and (not stock.retail_amount or loose % stock.retail_amount):
-                raise ValueError("散存须能按该组零售份数完整记账")
+            if loose and not stock.retail_amount:
+                raise ValueError("该批次未启用拆零")
             total = packs * stock.pack_amount + loose
             if total > _MAX_STOCK_VALUE:
                 raise ValueError("盘点后库存数量超过系统上限")
@@ -933,8 +938,10 @@ def _compute_monthly_report(start_date_str, end_date_str):
     def inventory_delta_map(lower_bound, upper_bound=None, operation_condition=None):
         query = db.session.query(
             InventoryRecord.drug_id,
-            func.sum(InventoryRecord.new_stock - InventoryRecord.old_stock),
-        ).filter(
+            func.sum(func.coalesce(InventoryRecord.base_delta,
+                                    (InventoryRecord.new_stock - InventoryRecord.old_stock)
+                                    * func.coalesce(Drug.unit_amount, 1))),
+        ).join(Drug, Drug.id == InventoryRecord.drug_id).filter(
             InventoryRecord.drug_id.in_(drug_ids),
             InventoryRecord.timestamp >= lower_bound,
         )
@@ -1038,7 +1045,11 @@ def _compute_monthly_report(start_date_str, end_date_str):
         snapshots = DailyStockSnapshot.query.filter_by(date=snapshot_date).order_by(
             DailyStockSnapshot.created_at
         ).all()
-        values = {snapshot.drug_id: int(snapshot.stock or 0) for snapshot in snapshots}
+        values = {}
+        for snap in snapshots:
+            drug = drug_map.get(snap.drug_id)
+            factor = group_unit_amount(drug) if drug and drug.stock_group_code else 1
+            values[snap.drug_id] = snap.base_units if snap.base_units is not None else int(snap.stock or 0) * factor
         boundary_utc = local_naive_to_utc(
             datetime.combine(snapshot_date, datetime.min.time())
         )
@@ -1077,18 +1088,7 @@ def _compute_monthly_report(start_date_str, end_date_str):
             if drug.id != primary_drug.id:
                 continue
             outbound_units = group_outbound_corrections.get(group.group_code, 0)
-            if outbound_units % primary_amount != 0:
-                current_app.logger.warning(
-                    "Snapshot correction skipped for group %s: %s base units cannot be represented",
-                    group.group_code,
-                    outbound_units,
-                )
-                continue
-            values[drug.id] = (
-                int(snapshot.stock or 0)
-                - inventory_corrections.get(drug.id, 0)
-                + outbound_units // primary_amount
-            )
+            values[drug.id] += outbound_units - inventory_corrections.get(drug.id, 0)
         return values
 
     start_snapshots = normalized_snapshot_map(start_date)
@@ -1158,10 +1158,10 @@ def _compute_monthly_report(start_date_str, end_date_str):
         current_stock = int(group.total_units or 0)
         opening_snapshot = start_snapshots.get(primary_drug.id)
         opening_stock = (
-            int(opening_snapshot) * primary_amount
+            int(opening_snapshot)
             if opening_snapshot is not None
             else current_stock
-            - ir_after_start_map.get(primary_drug.id, 0) * primary_amount
+            - ir_after_start_map.get(primary_drug.id, 0)
             + group_disp_after_start_map.get(group.group_code, 0)
         )
 
@@ -1170,15 +1170,15 @@ def _compute_monthly_report(start_date_str, end_date_str):
         else:
             closing_snapshot = end_snapshots.get(primary_drug.id)
             closing_stock = (
-                int(closing_snapshot) * primary_amount
+                int(closing_snapshot)
                 if closing_snapshot is not None
                 else current_stock
-                - ir_after_end_map.get(primary_drug.id, 0) * primary_amount
+                - ir_after_end_map.get(primary_drug.id, 0)
                 + group_disp_after_end_map.get(group.group_code, 0)
             )
 
-        inbound = inbound_map.get(primary_drug.id, 0) * primary_amount
-        adjustment = adjustment_map.get(primary_drug.id, 0) * primary_amount
+        inbound = inbound_map.get(primary_drug.id, 0)
+        adjustment = adjustment_map.get(primary_drug.id, 0)
         outbound = group_outbound_map.get(group.group_code, 0)
         if inbound == 0 and outbound == 0 and adjustment == 0 and opening_stock == 0 and closing_stock == 0:
             continue
@@ -1934,7 +1934,10 @@ def execute_visit(visit_id):
             visit.verified_at = movement_time
 
         for code, (primary_drug, old_stock) in group_ledger_before.items():
+            plan = plans[code][1]
             db.session.add(InventoryRecord(
+                base_delta=-plan.issued_units,
+                sealed_delta=plan.after.sealed_packs - plan.before.sealed_packs,
                 drug_id=primary_drug.id,
                 nurse_id=user_id,
                 visit_id=visit.id,
@@ -2425,6 +2428,8 @@ def revoke_visit(visit_id):
             ))
         for code, (primary_drug, old_stock) in group_before.items():
             db.session.add(InventoryRecord(
+                base_delta=group_restore[code],
+                sealed_delta=restored[code].sealed_packs - group_before_sealed[code],
                 drug_id=primary_drug.id,
                 nurse_id=user_id,
                 visit_id=visit.id,

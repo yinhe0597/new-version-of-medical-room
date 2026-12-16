@@ -235,7 +235,7 @@ def take_daily_snapshot(flask_app, snapshot_date=None):
     from backend.app.services.time_utils import local_now
 
     with flask_app.app_context():
-        from backend.app.models import DailyStockSnapshot, Drug
+        from backend.app.models import DailyStockSnapshot, Drug, DrugStockGroup
         today = snapshot_date or local_now().date()
         captured_at = dt_utcnow()
 
@@ -246,8 +246,10 @@ def take_daily_snapshot(flask_app, snapshot_date=None):
 
         drugs = Drug.query.filter(Drug.status == 1).all()
         count = 0
+        totals = {g.retail_drug_id or g.pack_drug_id: g.total_units for g in DrugStockGroup.query.all()}
         for drug in drugs:
             snapshot = DailyStockSnapshot(
+                base_units=totals.get(drug.id),
                 drug_id=drug.id,
                 date=today,
                 stock=drug.stock,

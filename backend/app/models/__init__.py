@@ -254,6 +254,8 @@ class InventoryRecord(db.Model):
     nurse_id = db.Column(db.Integer, db.ForeignKey('user.id'))
     visit_id = db.Column(db.Integer, db.ForeignKey('visit.id'), index=True, nullable=True)
     
+    base_delta = db.Column(db.Integer)
+    sealed_delta = db.Column(db.Integer)
     old_stock = db.Column(db.Integer)
     new_stock = db.Column(db.Integer)
     operation_type = db.Column(db.String(20), index=True, nullable=True)
@@ -271,6 +273,7 @@ class DailyStockSnapshot(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     drug_id = db.Column(db.Integer, db.ForeignKey('drug.id'), index=True)
     date = db.Column(db.Date, index=True)
+    base_units = db.Column(db.Integer)
     stock = db.Column(db.Integer)
     created_at = db.Column(db.DateTime, default=utcnow)
 

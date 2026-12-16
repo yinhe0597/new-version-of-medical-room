@@ -383,3 +383,17 @@ class DispensingTests(unittest.TestCase):
         response = self.client.put(url, json={"quantity": 2}, headers=self.headers["nurse"])
         self.assertEqual(response.status_code, 400)
         self.assertEqual((line.quantity, supply.stock), (1, 3))
+
+    def test_physical_remainder(self):
+        data = self.post("nurse/inbound", dict(self.payload, batch_no="Odd", min_sale_unit="2片", min_sale_price=3), 201)
+        g = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
+        self.post("nurse/inventory/group", dict(group_code=g.group_code, actual_packs=1, actual_loose_units=9,
+                                               expected_units=20, expected_packs=2, remark="损耗"))
+        self.assertEqual((g.total_units, g.pack_drug.stock, g.retail_drug.stock), (19, 1, 9))
+        self.pay((g.retail_drug, 5, False))
+        day = str(local_now().date())
+        result = self.client.get("/api/nurse/inventory/monthly-report", headers=self.headers["nurse"],
+                                 query_string=dict(start_date=day, end_date=day)).json["data"]
+        row = next(x for x in result if x.get("stock_group_code") == g.group_code)
+        self.assertEqual([row[k] for k in ("opening_stock", "inbound", "outbound", "adjustment", "closing_stock")],
+                         [0, 20, 10, -1, 9])

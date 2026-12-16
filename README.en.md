@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Track physical remainders and reconcile stock movements](docs/库存重构开发日志.md)
+
 - [Validate cumulative consumable demand at addition and quantity edits](docs/库存重构开发日志.md)
 
 - [Search registered batches and show consumable availability before selection](docs/库存重构开发日志.md)
