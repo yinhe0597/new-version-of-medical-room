@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Enable retail on pack-only batches and filter by actual sale variants](docs/库存重构开发日志.md)
+
 - [Prevent legacy split flags and inferred conversions in imports](docs/库存重构开发日志.md)
 
 - [Confirm unopened returns and report retail quantities in sale portions](docs/库存重构开发日志.md)

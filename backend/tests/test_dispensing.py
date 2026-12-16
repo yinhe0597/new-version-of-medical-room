@@ -295,3 +295,30 @@ class DispensingTests(unittest.TestCase):
         stream.seek(0)
         upload("import_xls", stream, "legacy.xlsx")
         self.assertIsNone(Drug.query.filter_by(name="X").first())
+
+    def test_enable_retail_for_pack_only_batch_without_double_count(self):
+        original = self.post("nurse/inbound", dict(self.payload, batch_no="BOX", retail_enabled=False), 201)
+        pack = db.session.get(Drug, original["pack_drug_id"])
+        link = dict(pack_id=pack.id, batch_no="BOX", expected_packs=2, expected_portions=0, confirmed=True,
+                    expiry_date=self.payload["expiry_date"], pack_specification="10片/盒",
+                    min_sale_unit="1片", min_sale_price=1.2)
+        self.post("nurse/inventory/link", dict(link, min_sale_price=0.5), 400)
+        self.assertEqual((pack.stock, pack.status), (2, 1))
+        created = self.post("nurse/inventory/link", link, 201)
+        previous = DrugStockGroup.query.filter_by(group_code=original["group_code"]).one()
+        self.assertEqual((previous.total_units, pack.stock, pack.status), (0, 0, 0))
+        current = DrugStockGroup.query.filter_by(group_code=created["group_code"]).one()
+        self.post("nurse/inventory/link", dict(link, pack_id=current.pack_drug_id), 400)
+        self.pay((current.retail_drug, 3, False))
+        self.assertEqual((current.total_units, current.pack_drug.stock), (17, 1))
+        from backend.app.api.nurse import _compute_monthly_report
+        day = local_now().date().isoformat()
+        rows = {r.get("stock_group_code"): r for r in _compute_monthly_report(day, day)[0]}
+        self.assertEqual(rows[previous.group_code]["closing_stock"], 0)
+        self.assertEqual(rows[current.group_code]["closing_stock"], 17)
+        self.assertEqual(rows[previous.group_code]["adjustment"] + rows[current.group_code]["adjustment"], 0)
+
+    def test_inventory_filter_by_sale_variant(self):
+        for mode, drug in [("scattered", self.r), ("packed", self.p)]:
+            result = self.client.get("/api/nurse/drugs?pack=" + mode, headers=self.headers["nurse"])
+            self.assertEqual([row["id"] for row in result.get_json()["data"]], [drug.id])

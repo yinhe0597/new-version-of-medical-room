@@ -400,12 +400,24 @@ def link_inventory():
     expiry = data.get("expiry_date")
     if (not isinstance(batch, str) or not batch.strip() or len(batch) > 50 or not isinstance(expiry, str)
             or not expiry.strip() or len(rows) != len(ids)
-            or any(row.type != 1 or row.status != 1 or row.stock_group_code or row.variant_type
+            or any(row.type != 1 or row.status != 1
                    or (row.batch_no and row.batch_no != batch)
                    or (row.expiry_date and row.expiry_date.isoformat() != expiry)
                    for row in rows)):
-        return jsonify({"msg": "只支持同批、同效期的在用独立药品，请核对原档"}), 400
+        return jsonify({"msg": "只支持同批、同效期的在用药品，请核对原档"}), 400
     pack, retail = sources[ids[0]], sources.get(data.get("retail_id"))
+    if retail and (retail.stock_group_code or retail.variant_type):
+        return jsonify({"msg": "散装原档必须是独立记录"}), 400
+    previous = None
+    if pack.stock_group_code:
+        previous = DrugStockGroup.query.filter_by(group_code=pack.stock_group_code).with_for_update().first()
+        if (not previous or previous.retail_drug_id or previous.retail_amount or previous.pack_drug_id != pack.id
+                or pack.variant_type != "pack" or previous.batch_no != batch or previous.pack_amount != pack.unit_amount
+                or previous.total_units != pack.stock * previous.pack_amount):
+            return jsonify({"msg": "仅未启用零售且整装实存一致的批次可转入"}), 400
+    elif pack.variant_type:
+        return jsonify({"msg": "请选择独立整装记录"}), 400
+
     for row, field in [(pack, "expected_packs"), (retail, "expected_portions")]:
         if type(data.get(field)) is not int or data[field] < 0 or data[field] != (row.stock if row else 0):
             return jsonify({"msg": "实盘与账面不符，请先盘点"}), 400
@@ -418,6 +430,8 @@ def link_inventory():
                for k in ("pack_specification", "min_sale_unit")):
             raise ValueError
         spec = validate_pack_spec(data.get("pack_specification"))
+        if previous and (spec["pack_amount"], spec["unit_name"]) != (previous.pack_amount, previous.unit_name):
+            raise ValueError
         unit = parse_min_sale_unit(data.get("min_sale_unit"))
         if len(unit["unit_name"]) > 10 or len(spec["pack_unit"]) > 10 or len(pack.name) > 125:
             raise ValueError
@@ -442,6 +456,9 @@ def link_inventory():
         return jsonify({"msg": "仍有未完成处方，请处理后再关联"}), 409
     payload = dict(data, retail_enabled=True, pack_price=pack.price, purchase_price=pack.purchase_price or 0)
     try:
+        # Keep prior movements on their original pack-only ledger.
+        if previous:
+            previous.total_units = 0
         response, status = _register_batch(payload, pack.name, batch.strip(), pack.stock, get_jwt_identity(),
                                            (pack, retail) if retail else (pack,))
         if status != 201:
@@ -2030,9 +2047,9 @@ def list_drugs():
     pack = request.args.get('pack', 'all')
     query = Drug.query.filter(Drug.status == 1).filter(or_(Drug.type.in_([1, 3]), Drug.type.is_(None)))
     if pack == 'scattered':
-        query = query.filter(Drug.has_scattered.is_(True))
+        query = query.filter(Drug.variant_type == "retail")
     elif pack == 'packed':
-        query = query.filter(or_(Drug.has_scattered.is_(False), Drug.has_scattered.is_(None)))
+        query = query.filter(or_(Drug.variant_type.is_(None), Drug.variant_type != "retail"))
     if keyword:
         query = query.filter(
             (Drug.name.contains(keyword, autoescape=True)) |

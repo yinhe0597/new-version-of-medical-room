@@ -12,6 +12,11 @@
             <div class="card-header">
               <div style="display: flex; align-items: center; gap: 12px;">
                 <span>药品库存列表</span>
+                <el-radio-group v-model="packFilter" size="small" @change="handleDrugPageChange(1)">
+                  <el-radio-button value="all">全部</el-radio-button>
+                  <el-radio-button value="packed">整装及独立</el-radio-button>
+                  <el-radio-button value="scattered">共享散售</el-radio-button>
+                </el-radio-group>
                 <el-button type="warning" @click="handleSmartInventory">
                   <el-icon><Cpu /></el-icon> 智能盘库
                 </el-button>
@@ -63,9 +68,9 @@
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="190" fixed="right">
+            <el-table-column label="操作" width="250" fixed="right">
               <template #default="scope">
-                <el-button v-if="scope.row.type === 1 && !scope.row.stock_group_code && !scope.row.variant_type"
+                <el-button v-if="scope.row.type === 1 && (!scope.row.variant_type || (scope.row.variant_type === 'pack' && !scope.row.group_retail_amount))"
                   size="small" @click="openLink(scope.row)">关联拆零</el-button>
                 <el-button v-if="scope.row.variant_type === 'pack'" size="small" @click="refill(scope.row)">补货</el-button>
                 <el-button type="primary" size="small" @click="openInventoryDialog(scope.row)">
@@ -482,6 +487,7 @@ const activeTab = ref('inventory')
 
 // Inventory Tab
 const searchQuery = ref('')
+const packFilter = ref('all')
 const drugs = ref([])
 const loading = ref(false)
 
@@ -588,6 +594,7 @@ const fetchDrugs = async () => {
     const res = await request.get('/nurse/drugs', {
       params: {
         keyword: searchQuery.value,
+        pack: packFilter.value,
         page: drugPage.value,
         size: drugPageSize.value
       }
@@ -684,6 +691,7 @@ const submitLink = async () => {
 
 const findBatch = (name) => {
   activeTab.value = 'inventory'
+  packFilter.value = 'all'
   searchQuery.value = name
   handleInboundSubmitted()
 }
