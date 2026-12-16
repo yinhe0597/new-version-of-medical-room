@@ -1,0 +1,66 @@
+"""Resolve a prescription against one coherent stock snapshot per batch."""
+from backend.app.models import DrugStockGroup
+from backend.app.services.stock_plan import BatchStock, plan_issue
+from backend.app.services.time_utils import local_now
+
+
+def batch_stock(group):
+    pack, retail = group.pack_drug, group.retail_drug
+    if (not pack or pack.stock_group_code != group.group_code or pack.variant_type != "pack"
+            or pack.unit_amount != group.pack_amount or bool(retail) != bool(group.retail_amount)):
+        raise ValueError("整装库存组配置不完整，请核对库存")
+    if retail and (retail.stock_group_code != group.group_code or retail.variant_type != "retail"
+                   or retail.unit_amount != group.retail_amount or retail.expiry_date != pack.expiry_date):
+        raise ValueError("整散单位或有效期不一致，请核对库存")
+    return BatchStock(str(pack.id), group.group_code, group.pack_amount, group.retail_amount,
+                      group.total_units, pack.stock, pack.expiry_date)
+
+
+def check_stock(lines):
+    """Validate (drug, sale quantity, legacy flag) rows without reserving stock."""
+    groups, ordinary = {}, {}
+    today = local_now().date()
+    for drug, qty, scattered in lines:
+        if not drug or drug.status != 1:
+            raise ValueError("处方包含已停用药品或项目")
+        if type(qty) is not int or qty <= 0:
+            raise ValueError("Invalid quantity")
+        if scattered:
+            raise ValueError("不可用零散标记改变计价单位，请选择已关联的零售规格")
+        if drug.type == 2:
+            continue
+        if drug.expiry_date and drug.expiry_date < today:
+            raise ValueError(f"{drug.name} 已过期")
+        code = drug.stock_group_code
+        if not code:
+            if drug.variant_type in ("pack", "retail"):
+                raise ValueError("缺少整散库存关联")
+            ordinary[drug.id] = ordinary.get(drug.id, 0) + qty
+            if ordinary[drug.id] > (drug.stock or 0):
+                raise ValueError(f"Insufficient stock for {drug.name}")
+            continue
+        if code not in groups:
+            group = DrugStockGroup.query.filter_by(group_code=code).one_or_none()
+            if not group:
+                raise ValueError("找不到共享库存组")
+            groups[code] = [group, 0, 0]
+        group = groups[code][0]
+        if drug.id == group.pack_drug_id:
+            groups[code][1] += qty
+        elif drug.id == group.retail_drug_id:
+            groups[code][2] += qty
+        else:
+            raise ValueError("药品与库存组不匹配")
+
+    plans = {}
+    for code, (group, boxes, portions) in groups.items():
+        stock = batch_stock(group)
+        if boxes * stock.pack_amount + portions * (stock.retail_amount or 0) > stock.total_units:
+            raise ValueError(f"Insufficient stock for {group.base_name}")
+        if not stock.expiry_date:
+            raise ValueError(f"{group.base_name} 有效期待核实，请先联合盘点")
+        if group.pack_drug.status != 1:
+            raise ValueError("整装记录已停用")
+        plan = plan_issue(stock, whole_packs=boxes, portions=portions, today=today)
+        plans[code] = (group, plan)
+    return plans

@@ -1,6 +1,7 @@
 from flask import request, jsonify, send_file, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
+from backend.app.services.dispensing import check_stock
 from backend.app.api import bp
 from backend.app.models import (
     Drug,
@@ -1306,55 +1307,10 @@ def verify_visit(visit_id):
     if len(items) == 0:
         return jsonify({"msg": "Visit has no items"}), 400
 
-    group_cache = {}
-    group_deduct = {}
-    ordinary_deduct = {}
-    for item in items:
-        if item.drug is None:
-            return jsonify({"msg": "Prescription item has no drug"}), 400
-        if item.drug.status != 1:
-            return jsonify({"msg": "处方包含已停用药品或项目，无法审核"}), 400
-        qty = int(item.quantity or 0)
-        if qty <= 0:
-            return jsonify({"msg": "Invalid quantity"}), 400
-
-        is_stock_item = item.drug.type in (1, 3) or item.drug.type is None
-        if not is_stock_item:
-            if item.is_scattered:
-                return jsonify({"msg": "Non-drug item cannot be scattered"}), 400
-            if item.drug.type == 2:
-                continue
-            stock_val = item.drug.stock
-            if stock_val is None or int(stock_val) < 0:
-                continue
-            if int(stock_val) < qty:
-                return jsonify({"msg": f"Insufficient stock for {item.drug.name}"}), 400
-            continue
-
-        if item.drug.stock_group_code:
-            code = item.drug.stock_group_code
-            group = group_cache.get(code)
-            if group is None:
-                group = DrugStockGroup.query.filter_by(group_code=code).first()
-                if group is None:
-                    return jsonify({"msg": "Stock group not found"}), 400
-                group_cache[code] = group
-            unit_amount = int(item.drug.unit_amount or 0)
-            if unit_amount <= 0:
-                return jsonify({"msg": "Invalid unit_amount"}), 400
-            needed_units = compute_deduct_units(qty, unit_amount)
-            pending = group_deduct.get(code, 0) + needed_units
-            if group.total_units < pending:
-                return jsonify({"msg": f"Insufficient stock for {item.drug.base_name or item.drug.name}"}), 400
-            group_deduct[code] = pending
-            continue
-
-        conv_rate = item.drug.conversion_rate or 1
-        stock_needed = math.ceil(qty / conv_rate) if item.is_scattered else qty
-        pending = ordinary_deduct.get(item.drug.id, 0) + stock_needed
-        if int(item.drug.stock or 0) < pending:
-            return jsonify({"msg": f"Insufficient stock for {item.drug.name}"}), 400
-        ordinary_deduct[item.drug.id] = pending
+    try:
+        check_stock((item.drug, item.quantity, item.is_scattered) for item in items)
+    except ValueError as exc:
+        return jsonify({"msg": str(exc)}), 400
 
     if visit.status != VISIT_STATUS_NURSE_VERIFIED:
         user_id = get_jwt_identity()

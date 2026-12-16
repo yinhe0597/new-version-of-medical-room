@@ -1,6 +1,7 @@
 from flask import request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
+from backend.app.services.dispensing import check_stock
 from backend.app.api import bp
 from backend.app.models import User, Patient, Visit, Drug, DrugStockGroup, PrescriptionItem, DiagnosisDict, TextTemplate, OperationLog, Payment, ParkedVisit, VISIT_STATUS_PENDING, utcnow
 import json
@@ -625,8 +626,6 @@ def create_visit():
     # Verify stock availability
     total_amount = consultation_fee
     drug_items = []
-    group_required_units = {}
-    ordinary_required_stock = {}
 
     for idx, item in enumerate(items):
         drug_id = item.get("drug_id") if isinstance(item, dict) else None
@@ -679,23 +678,13 @@ def create_visit():
             if not (item.get('infusion_method') or "").strip():
                 return jsonify({"msg": "静脉给药需选择给药方式", "field": "infusion_method", "item_index": idx}), 400
 
-        if (drug.type in (1, 3) or drug.type is None) and drug.stock_group_code:
+        if item.get("is_scattered", False) is not False:
+            return jsonify({"msg": "请直接选择关联的零售规格，不能手工切换整散单位"}), 400
+        if drug.stock_group_code:
             group = DrugStockGroup.query.filter_by(group_code=drug.stock_group_code).first()
-            if group is None:
-                return jsonify({"msg": "Stock group not found"}), 400
-            unit_amount = int(drug.unit_amount or 0)
-            if unit_amount <= 0:
-                return jsonify({"msg": "Invalid unit_amount", "item_index": idx}), 400
-            needed_units = quantity * unit_amount
-            group_required_units[group.group_code] = group_required_units.get(group.group_code, 0) + needed_units
-            if group.total_units < group_required_units[group.group_code]:
-                pack_avail = group.total_units // int(group.pack_amount or 1)
-                retail_avail = group.total_units // int(group.retail_amount or 1) if group.retail_amount else None
-                extra = f", pack_available={pack_avail}"
-                if retail_avail is not None:
-                    extra += f", retail_available={retail_avail}"
-                return jsonify({"msg": f"Insufficient stock for {drug.base_name or drug.name}{extra}"}), 400
-
+            if not group or not group.pack_amount or not drug.unit_amount:
+                return jsonify({"msg": "库存组配置不完整"}), 400
+            unit_amount = drug.unit_amount
             unit_price = round(drug.price or 0.0, 2)
             if drug.variant_type == "retail" and group.pack_drug and group.pack_drug.purchase_price and group.pack_amount:
                 purchase_cost = round(float(group.pack_drug.purchase_price or 0.0) / float(group.pack_amount) * float(unit_amount) * quantity, 2)
@@ -725,28 +714,9 @@ def create_visit():
             })
             continue
 
-        is_scattered = bool(item.get('is_scattered', False)) if (drug.type == 1 or drug.type is None) else False
-        
-        # 不支持散装的药品，自动降级为普通售卖
-        if is_scattered and not drug.has_scattered:
-            is_scattered = False
-
-        # Calculate prices and costs
-        if is_scattered:
-            unit_price = round(drug.scattered_price or 0.0, 2)
-            conv_rate = drug.conversion_rate or 1
-            purchase_cost = round((drug.purchase_price or 0.0) / conv_rate * quantity, 2)
-            stock_needed = quantity / conv_rate
-        else:
-            unit_price = round(drug.price or 0.0, 2)
-            purchase_cost = round((drug.purchase_price or 0.0) * quantity, 2)
-            stock_needed = quantity
-
-        if drug.type in (1, 3) or drug.type is None:
-            pending = ordinary_required_stock.get(drug.id, 0) + math.ceil(stock_needed)
-            if int(drug.stock or 0) < pending:
-                return jsonify({"msg": f"Insufficient stock for {drug.name}"}), 400
-            ordinary_required_stock[drug.id] = pending
+        is_scattered = False
+        unit_price = round(drug.price or 0.0, 2)
+        purchase_cost = round((drug.purchase_price or 0.0) * quantity, 2)
 
         item_amount = round(quantity * unit_price, 2)
         total_amount += item_amount
@@ -778,6 +748,11 @@ def create_visit():
 
     # Create Visit
     user_id = get_jwt_identity()
+    try:
+        check_stock((row["drug"], row["quantity"], row["is_scattered"]) for row in drug_items)
+    except ValueError as exc:
+        return jsonify({"msg": str(exc)}), 400
+
     visit = Visit(
         patient_id=patient_id,
         doctor_id=int(user_id),

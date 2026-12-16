@@ -1,0 +1,81 @@
+import json
+import unittest
+from datetime import timedelta
+
+from flask_jwt_extended import create_access_token
+
+from backend.app import create_app, db
+from backend.app.models import Drug, DrugStockGroup, InventoryRecord, Patient, Payment, User, Visit
+from backend.app.services.time_utils import local_now
+from backend.tests.test_drug_inbound_stock import TestConfig
+
+
+class DispensingTests(unittest.TestCase):
+    def setUp(self):
+        self.app = create_app(TestConfig)
+        self.ctx = self.app.app_context()
+        self.ctx.push()
+        db.create_all()
+        self.client = self.app.test_client()
+        self.patient = Patient(name="模拟", student_id="T")
+        db.session.add(self.patient)
+        self.headers = {}
+        for role in ("doctor", "nurse", "admin"):
+            user = User(username=role, role=role, real_name=role)
+            db.session.add(user)
+            db.session.flush()
+            token = create_access_token(identity=str(user.id), additional_claims={"ver": user.token_version})
+            self.headers[role] = {"Authorization": "Bearer " + token}
+        db.session.commit()
+        self.payload = dict(type=1, name="模拟A", batch_no="Lot",
+                            pack_specification="10片/盒", pack_price=10, purchase_price=5,
+                            inbound_quantity=2, retail_enabled=True, min_sale_unit="1片",
+                            min_sale_price=1.2, expiry_date=str(local_now().date() + timedelta(days=50)))
+        data = self.post("nurse/inbound", self.payload, 201)
+        self.g = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
+        self.p, self.r = self.g.pack_drug, self.g.retail_drug
+
+    def tearDown(self):
+        db.session.remove()
+        db.drop_all()
+        self.ctx.pop()
+
+    def post(self, path, payload, status=200, role=None):
+        r = self.client.post("/api/" + path, headers=self.headers[role or path.split("/")[0]], json=payload)
+        self.assertEqual(r.status_code, status, r.get_json())
+        return r.get_json().get("data")
+
+    def order(self, *rows, status=201):
+        items = [dict(drug_id=d.id, quantity=q, is_scattered=s, usage="模拟") for d, q, s in rows]
+        result = self.post("doctor/visits", dict(patient_id=self.patient.id, diagnosis="模拟", items=items), status)
+        if status == 201:
+            return result["visit_id"]
+
+    def step(self, visit, action, status=200, **payload):
+        return self.post(f"nurse/visits/{visit}/{action}", payload, status)
+
+    def test_ambiguous_units_and_unverified_legacy_are_blocked(self):
+        self.order((self.p, 1, True), status=400)
+        old = Drug(type=1, name="旧", price=10, stock=2, has_scattered=True,
+                   conversion_rate=10, scattered_price=1.2)
+        db.session.add(old)
+        db.session.commit()
+        self.order((old, 1, True), status=400)
+        self.assertEqual(Visit.query.count(), 0)
+
+    def test_no_repacking_at_order_or_review(self):
+        visit = self.order((self.p, 1, False))
+        self.p.stock = 0
+        db.session.commit()
+        self.step(visit, "verify", 400)
+        self.order((self.p, 1, False), status=400)
+        self.order((self.r, 20, False))
+        self.assertEqual(self.g.total_units, 20)
+
+    def test_mixed_and_expired(self):
+        self.order((self.p, 1, False), (self.r, 11, False), status=400)
+        visit = self.order((self.p, 1, False), (self.r, 10, False))
+        self.p.expiry_date = self.r.expiry_date = local_now().date() - timedelta(days=1)
+        db.session.commit()
+        self.step(visit, "verify", 400)
+        self.order((self.r, 1, False), status=400)
