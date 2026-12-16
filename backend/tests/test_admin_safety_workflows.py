@@ -329,7 +329,7 @@ class AdminSafetyWorkflowsTestCase(unittest.TestCase):
         response = self.client.put(
             f"/api/admin/drugs/{drug.id}",
             headers=self.headers,
-            json={"stock": 8},
+            json={"stock": 8, "version": drug.version},
         )
         self.assertEqual(response.status_code, 200)
 
@@ -359,7 +359,7 @@ class AdminSafetyWorkflowsTestCase(unittest.TestCase):
         response = self.client.put(
             f"/api/admin/drugs/{drug.id}",
             headers=self.headers,
-            json={"stock": 3},
+            json={"stock": 3, "version": drug.version},
         )
         self.assertEqual(response.status_code, 200)
 

@@ -1,6 +1,7 @@
 from flask import request, jsonify, send_file, make_response, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
+from backend.app.services.stock_lock import refill_request
 from backend.app.api import bp
 from backend.app.models import (
     User, Drug, DrugStockGroup, Payment, Visit, PrescriptionItem, Patient, InventoryRecord,
@@ -1077,6 +1078,7 @@ def get_drugs():
             "unit": drug.unit,
             "purchase_price": drug.purchase_price,
             "price": drug.price,
+            "version": drug.version,
             "has_scattered": drug.has_scattered,
             "scattered_price": drug.scattered_price,
             "conversion_rate": drug.conversion_rate,
@@ -1275,7 +1277,11 @@ def update_drug(id):
     if 'unit' in data: drug.unit = data['unit']
     if 'purchase_price' in data: drug.purchase_price = data['purchase_price']
     if 'price' in data: drug.price = data['price']
-    if 'stock' in data: drug.stock = data['stock']
+    if 'stock' in data and data['stock'] != drug.stock:
+        if type(data.get("version")) is not int or data["version"] != drug.version:
+            db.session.rollback()
+            return jsonify({"msg": "请刷新库存后重新盘点"}), 409
+        drug.stock = data['stock']
     if 'status' in data: drug.status = int(data['status'])
     if 'batch_no' in data: drug.batch_no = data['batch_no'] or None
     if 'inbound_at' in data:
@@ -1353,6 +1359,16 @@ def drug_inbound(drug_id):
         return jsonify({"msg": "库存组物资请使用护士入库流程补货"}), 400
 
     old_stock = int(drug.stock or 0)
+    digest, replay, error = refill_request(data, drug.id, get_jwt_identity())
+    if error:
+        return error
+    if replay:
+        return jsonify({"msg": "入库成功", "data": {"id": drug.id, "name": drug.name,
+                                                  "old_stock": replay.old_stock, "new_stock": replay.new_stock}})
+    if type(data.get("version")) is not int or data["version"] != drug.version:
+        return jsonify({"msg": "库存版本已变化，请刷新"}), 409
+    if quantity + old_stock > 2147483647:
+        return jsonify({"msg": "库存超出上限"}), 400
     drug.stock = old_stock + quantity
 
     # 创建入库记录
@@ -1362,6 +1378,7 @@ def drug_inbound(drug_id):
         old_stock=old_stock,
         new_stock=drug.stock,
         operation_type=INVENTORY_OPERATION_INBOUND,
+        request_id=data["request_id"], request_hash=digest,
         remark=f"入库: {remark}" if remark else "入库"
     )
     db.session.add(record)

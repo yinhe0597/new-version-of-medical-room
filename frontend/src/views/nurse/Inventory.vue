@@ -698,6 +698,7 @@ const findBatch = (name) => {
 
 const expectedStock = row => ({
   group_code: row.stock_group_code,
+  version: row.version,
   expected_packs: row.group_sealed_packs,
   expected_units: row.group_total_units
 })
@@ -711,7 +712,7 @@ const refill = async (row) => {
       '同批补货', { inputPattern: /^[1-9]\d*$/, inputErrorMessage: '请输入正整数' }
     )
     await request.post('/nurse/inventory/refill', {
-      ...expectedStock(row), packs: Number(value), batch_no: row.batch_no, expiry_date: row.expiry_date
+      ...expectedStock(row), request_id: 'group-' + row.id + '-' + row.version, packs: Number(value), batch_no: row.batch_no, expiry_date: row.expiry_date
     })
     ElMessage.success('已补货')
     await fetchDrugs()
@@ -760,6 +761,7 @@ const submitInventory = async () => {
       submitting.value = true
       try {
         await request.post('/nurse/inventory', {
+          version: currentDrug.value.version,
           drug_id: currentDrug.value.id,
           new_stock: form.value.new_stock,
           remark: form.value.remark

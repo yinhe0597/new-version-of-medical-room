@@ -282,11 +282,12 @@ const submitCorrection = async () => {
   try {
     await request.post('/nurse/inventory', {
       drug_id: form.value.id,
+      version: form.value.version,
       new_stock: correctionStock.value,
       remark: correctionRemark.value || '盘点勘误'
     })
     ElMessage.success('盘点勘误成功')
-    form.value.stock = correctionStock.value
+    dialogVisible.value = false
     showCorrectionForm.value = false
     correctionRemark.value = ''
     fetchDrugs()
@@ -305,12 +306,14 @@ const submitInbound = async () => {
   }
   inboundLoading.value = true
   try {
-    const res = await request.post(`/admin/drugs/${form.value.id}/inbound`, {
+    await request.post(`/admin/drugs/${form.value.id}/inbound`, {
+      version: form.value.version,
+      request_id: 'refill-' + form.value.id + '-' + form.value.version,
       quantity: inboundQuantity.value,
       remark: inboundRemark.value || ''
     })
     ElMessage.success('入库成功')
-    form.value.stock = res.data.new_stock
+    dialogVisible.value = false
     showInboundForm.value = false
     inboundQuantity.value = 1
     inboundRemark.value = ''

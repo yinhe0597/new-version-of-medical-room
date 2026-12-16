@@ -206,7 +206,7 @@ class DrugInboundStockTestCase(unittest.TestCase):
             json={
                 "group_code": group.group_code,
                 "actual_packs": 1,
-                "actual_retail_units": 50,
+                "version": group.pack_drug.version, "actual_retail_units": 50,
                 "remark": "测试折算上限",
             },
             headers=self.headers,
@@ -219,7 +219,7 @@ class DrugInboundStockTestCase(unittest.TestCase):
             json={
                 "group_code": group.group_code,
                 "actual_packs": 30_000_000,
-                "actual_retail_units": 0,
+                "version": group.pack_drug.version, "actual_retail_units": 0,
                 "remark": "超大库存",
             },
             headers=self.headers,
@@ -232,7 +232,7 @@ class DrugInboundStockTestCase(unittest.TestCase):
             json={
                 "group_code": group.group_code,
                 "actual_packs": 1,
-                "actual_retail_units": 1,
+                "version": group.pack_drug.version, "actual_retail_units": 1,
                 "remark": "实物盘点",
             },
             headers=self.headers,

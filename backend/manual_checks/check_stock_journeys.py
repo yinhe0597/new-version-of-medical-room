@@ -103,17 +103,17 @@ class Trial:
             self.stats["duplicate_pairs"] += 1
         if index % 4 == 0:
             self.api("nurse/inventory/refill", dict(group_code=code, batch_no=seq, expiry_date=expiry,
-                                                   expected_packs=packs, expected_units=size * packs, packs=2))
+                                                   version=1, request_id=seq, expected_packs=packs, expected_units=size * packs, packs=2))
             packs += 2
             self.stats["pack_refills"] += 1
         if index % 5 == 0:
-            self.api(f"admin/drugs/{material_id}/inbound", dict(quantity=3, remark="模拟补货"))
+            self.api(f"admin/drugs/{material_id}/inbound", dict(version=1, request_id="s" + seq, quantity=3, remark="模拟补货"))
             pieces += 3
             self.stats["supply_refills"] += 1
         opened = int(index % 4 == 1)
         if opened:
             self.api("nurse/inventory/group", dict(group_code=code, actual_packs=packs - 1,
-                                                  actual_loose_units=size, expected_packs=packs,
+                                                  version=1, actual_loose_units=size, expected_packs=packs,
                                                   expected_units=size * packs, remark="模拟实盘已开一件"))
             self.stats["counts"] += 1
         patient = self.api("doctor/patient", dict(name="演练" + seq, student_id=seq, age=20,

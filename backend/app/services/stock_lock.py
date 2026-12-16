@@ -81,3 +81,19 @@ def lock_stock_rows(items):
             .populate_existing()
             .all()
         )
+
+
+def refill_request(data, drug_id, actor):
+    """Identify retries by operator, target and canonical body, even after intervening sales."""
+    import hashlib
+    import json
+    from backend.app.models import InventoryRecord
+
+    key = data.get("request_id")
+    if not isinstance(key, str) or not key.strip() or len(key) > 64:
+        return None, None, (jsonify({"msg": "需要唯一补货单号，请刷新客户端"}), 400)
+    digest = hashlib.sha256(json.dumps([drug_id, actor, data], sort_keys=True).encode()).hexdigest()
+    row = InventoryRecord.query.filter_by(request_id=key).first()
+    if row and row.request_hash != digest:
+        return None, None, (jsonify({"msg": "单号已使用且内容不同"}), 409)
+    return digest, row, None

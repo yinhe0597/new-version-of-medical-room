@@ -134,7 +134,7 @@ class DispensingTests(unittest.TestCase):
         self.p.expiry_date = self.r.expiry_date = None
         db.session.commit()
         payload = dict(group_code=self.g.group_code, actual_packs=0, actual_loose_units=20,
-                       expected_packs=2, expected_units=20, remark="确认", expiry_date=self.payload["expiry_date"])
+                       version=self.p.version, expected_packs=2, expected_units=20, remark="确认", expiry_date=self.payload["expiry_date"])
         self.post("nurse/inventory/group", payload)
         self.post("nurse/inventory/group", payload, 409)
         self.assertEqual((self.p.stock, self.r.stock, str(self.r.expiry_date)), (0, 20, self.payload["expiry_date"]))
@@ -144,10 +144,10 @@ class DispensingTests(unittest.TestCase):
     def test_refill_retains_loose_and_rejects_stale_counts(self):
         self.pay((self.r, 3, False))
         refill = dict(group_code=self.g.group_code, batch_no="Lot", packs=2,
-                      expected_packs=1, expected_units=17, expiry_date=self.payload["expiry_date"])
+                      version=self.p.version, request_id="trial", expected_packs=1, expected_units=17, expiry_date=self.payload["expiry_date"])
         self.post("nurse/inventory/refill", dict(refill, batch_no="Other"), 400)
         self.post("nurse/inventory/refill", refill)
-        self.post("nurse/inventory/refill", refill, 409)
+        self.post("nurse/inventory/refill", refill)
         self.assertEqual((self.g.total_units, self.p.stock, self.r.stock), (37, 3, 37))
         from backend.app.api.nurse import _compute_monthly_report
         day = local_now().date().isoformat()
@@ -388,7 +388,7 @@ class DispensingTests(unittest.TestCase):
         data = self.post("nurse/inbound", dict(self.payload, batch_no="Odd", min_sale_unit="2片", min_sale_price=3), 201)
         g = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
         self.post("nurse/inventory/group", dict(group_code=g.group_code, actual_packs=1, actual_loose_units=9,
-                                               expected_units=20, expected_packs=2, remark="损耗"))
+                                               version=g.pack_drug.version, expected_units=20, expected_packs=2, remark="损耗"))
         self.assertEqual((g.total_units, g.pack_drug.stock, g.retail_drug.stock), (19, 1, 9))
         self.pay((g.retail_drug, 5, False))
         day = str(local_now().date())
@@ -397,3 +397,16 @@ class DispensingTests(unittest.TestCase):
         row = next(x for x in result if x.get("stock_group_code") == g.group_code)
         self.assertEqual([row[k] for k in ("opening_stock", "inbound", "outbound", "adjustment", "closing_stock")],
                          [0, 20, 10, -1, 9])
+
+    def test_replay_after_balance_returns(self):
+        payload = dict(group_code=self.g.group_code, batch_no="Lot", expiry_date=self.payload["expiry_date"],
+                       packs=1, expected_packs=2, expected_units=20, version=1, request_id="sample-001")
+        self.post("nurse/inventory/refill", payload)
+        self.pay((self.p, 1, False))
+        self.post("nurse/inventory/refill", payload)
+        self.assertEqual(self.g.total_units, 20)
+        self.post("nurse/inventory/refill", dict(payload, packs=3), 409)
+        self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=1,
+                  actual_retail_units=0, remark="旧客户端"), 409)
+        self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=1,
+                  actual_loose_units=1, remark="旧快照", expected_packs=2, expected_units=20, version=1), 409)

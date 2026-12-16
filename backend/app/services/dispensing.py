@@ -105,8 +105,9 @@ def apply_stock(group, after):
     """Guard both physical counters. Caller commits ledger and payment together."""
     changed = DrugStockGroup.query.filter_by(group_code=group.group_code, total_units=group.total_units).update(
         {DrugStockGroup.total_units: after.total_units}, synchronize_session="fetch")
-    sealed = Drug.query.filter_by(id=group.pack_drug_id, stock=group.pack_drug.stock).update(
-        {Drug.stock: after.sealed_packs}, synchronize_session="fetch")
+    sealed = Drug.query.filter_by(id=group.pack_drug_id, version=group.pack_drug.version,
+                                  stock=group.pack_drug.stock).update(
+        {Drug.stock: after.sealed_packs, Drug.version: Drug.version + 1}, synchronize_session="fetch")
     if changed != 1 or sealed != 1:
         raise ValueError("库存已变化，请刷新后重试")
     if group.retail_drug:

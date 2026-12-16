@@ -1,6 +1,7 @@
 from flask import request, jsonify, send_file, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from backend.app import db
+from backend.app.services.stock_lock import refill_request
 from backend.app.services.dispensing import (
     apply_stock, batch_stock, check_stock, check_supply_change, describe_plans, restore_groups, sale_candidates,
 )
@@ -712,6 +713,8 @@ def update_inventory():
     user_id = get_jwt_identity()
     if drug.stock_group_code or drug.variant_type == "transferred":
         return jsonify({"msg": "Grouped stock item cannot be adjusted via inventory endpoint"}), 400
+    if type(data.get("version")) is not int or data["version"] != drug.version:
+        return jsonify({"msg": "请刷新库存后重新盘点"}), 409
 
     try:
         record = InventoryRecord(
@@ -748,7 +751,7 @@ def update_inventory():
         current_app.logger.exception("Inventory update failed: drug_id=%s", drug_id)
         return jsonify({"msg": "库存调整失败，请稍后重试"}), 500
 
-def _save_group_counts(group, after, operation, remark):
+def _save_group_counts(group, after, operation, remark, key=None, digest=None):
     before = [(drug, drug.stock) for drug in (group.pack_drug, group.retail_drug) if drug]
     primary, _ = _stock_group_ledger_variant(group)
     delta = after.total_units - group.total_units
@@ -758,6 +761,8 @@ def _save_group_counts(group, after, operation, remark):
     for drug, old in before:
         db.session.add(InventoryRecord(
             drug_id=drug.id, nurse_id=int(get_jwt_identity()), old_stock=old, new_stock=drug.stock,
+            request_id=key if drug.id == primary.id else None,
+            request_hash=digest if drug.id == primary.id else None,
             base_delta=delta if drug.id == primary.id else 0,
             sealed_delta=sealed if drug.id == primary.id else 0,
             operation_type=operation, remark=_inventory_remark(remark), timestamp=now,
@@ -780,6 +785,14 @@ def update_group_inventory():
         stock = batch_stock(group)
         refill = request.path.endswith('/refill')
         physical = "actual_loose_units" in data
+        if refill:
+            digest, replay, error = refill_request(data, group.pack_drug_id, get_jwt_identity())
+            if error:
+                return error
+            if replay:
+                return jsonify({"msg": "库存已更新"}), 200
+        if data.get("version") != group.pack_drug.version or type(data.get("version")) is not int:
+            return jsonify({"msg": "库存版本已变化，请刷新后重新盘点"}), 409
         if refill or physical:
             if any(type(data.get(k)) is not int for k in ("expected_packs", "expected_units")):
                 raise ValueError("缺少盘点前库存")
@@ -792,7 +805,7 @@ def update_group_inventory():
                     or group.pack_drug.status != 1):
                 raise ValueError("补货须核对原批号和有效期，异批次请新建入库")
             after = stock.receive(data.get("packs"))
-            _save_group_counts(group, after, INVENTORY_OPERATION_INBOUND, f"同批补货 {group.batch_no}")
+            _save_group_counts(group, after, INVENTORY_OPERATION_INBOUND, f"同批补货 {group.batch_no}", data["request_id"], digest)
         else:
             remark = data.get("remark")
             packs = data.get("actual_packs")
@@ -2120,6 +2133,7 @@ def list_drugs():
             "variant_type": drug.variant_type,
             "stock_group_code": drug.stock_group_code,
             "unit_amount": drug.unit_amount,
+            "version": group.pack_drug.version if group and group.pack_drug else drug.version,
             "group_total_units": group.total_units if group else None,
             "group_sealed_packs": group.pack_drug.stock if group and group.pack_drug else None,
             "group_loose_units": (group.total_units - group.pack_drug.stock * group.pack_amount

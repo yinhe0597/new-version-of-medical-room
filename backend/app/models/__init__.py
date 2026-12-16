@@ -93,6 +93,8 @@ class Patient(db.Model):
         return f'<Patient {self.name}>'
 
 class Drug(db.Model):
+    version = db.Column(db.Integer, nullable=False, server_default="1", default=1)
+    __mapper_args__ = {"version_id_col": version}
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(128), index=True)
     type = db.Column(db.Integer, default=1)
@@ -254,6 +256,8 @@ class InventoryRecord(db.Model):
     nurse_id = db.Column(db.Integer, db.ForeignKey('user.id'))
     visit_id = db.Column(db.Integer, db.ForeignKey('visit.id'), index=True, nullable=True)
     
+    request_id = db.Column(db.String(64), index=True, unique=True)
+    request_hash = db.Column(db.String(64))
     base_delta = db.Column(db.Integer)
     sealed_delta = db.Column(db.Integer)
     old_stock = db.Column(db.Integer)
