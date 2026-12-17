@@ -415,6 +415,7 @@ _RUNTIME_SECRETS = ensure_runtime_secrets(_data_dir())
 
 class Config:
     SECRET_KEY = _RUNTIME_SECRETS["SECRET_KEY"]
+    AUDIT_SIGNING_KEY = os.environ.get("AUDIT_SIGNING_KEY")
 
     _RAW_SQLALCHEMY_DATABASE_URI = _resolve_database_uri()
     _ENGINE_CONFIGURATION = _engine_configuration(_RAW_SQLALCHEMY_DATABASE_URI)

@@ -385,6 +385,53 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual((line.quantity, supply.stock), (1, 3))
 
+    def test_protected_audit_rows(self):
+        from backend.app.models import OperationLog
+        row = OperationLog.query.first()
+        row.summary = "changed"
+        with self.assertRaises(ValueError):
+            db.session.commit()
+        db.session.rollback()
+        with self.assertRaises(ValueError):
+            OperationLog.query.delete()
+        db.session.rollback()
+        db.session.delete(row)
+        with self.assertRaises(ValueError):
+            db.session.commit()
+        db.session.rollback()
+
+    def test_audit_integrity_and_alerts(self):
+        from backend.app.models import OperationLog
+        path = "admin/stock-audit"
+        self.assertEqual(self.client.get("/api/" + path, headers=self.headers["nurse"]).status_code, 403)
+        self.assertEqual(self.period_data(path)["verified"], 1)
+        self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=1, actual_loose_units=9,
+                  version=self.p.version, expected_packs=2, expected_units=20, remark="损耗"))
+        for _ in range(3):
+            vid = self.order((self.r, 2, False))
+            self.step(vid, "verify")
+            self.step(vid, "execute", defer_delivery=True)
+            self.step(vid, "revoke", reason="模拟")
+        data = self.period_data(path)
+        self.assertEqual({x["code"] for x in data["alerts"]}, {"count_loss", "repeat_cancel"})
+        self.assertEqual(data["verified"], OperationLog.query.count())
+        db.session.execute(db.text("UPDATE operation_log SET summary='changed' WHERE id=1"))
+        db.session.execute(db.text("DELETE FROM operation_log WHERE id=2"))
+        db.session.commit()
+        result = self.period_data(path)
+        self.assertEqual({x["code"] for x in result["alerts"]}, {"modified", "deleted", "repeat_cancel"})
+
+    def test_audit_unsigned_and_ordinary_loss(self):
+        from backend.app.models import utcnow
+        supply = self.supply()
+        self.post("nurse/inventory", dict(drug_id=supply.id, version=supply.version, new_stock=1, remark="损耗"))
+        db.session.execute(db.text("INSERT INTO operation_log (action_type,timestamp) VALUES ('legacy',:ts)"),
+                           dict(ts=utcnow().strftime("%Y-%m-%d %H:%M:%S")))
+        db.session.commit()
+        result = self.period_data("admin/stock-audit")
+        self.assertEqual(result["unsigned"], 1)
+        self.assertEqual({x["code"] for x in result["alerts"]}, {"unsigned", "count_loss"})
+
     def test_audit_same_second_pages(self):
         from backend.app.models import OperationLog, utcnow
         stamp = utcnow().replace(microsecond=0)

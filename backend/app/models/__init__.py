@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from sqlalchemy.dialects.mysql import LONGTEXT
 from werkzeug.security import generate_password_hash, check_password_hash
 from backend.app import db
 
@@ -364,6 +365,22 @@ class ParkedVisit(db.Model):
 
     def __repr__(self):
         return f'<ParkedVisit {self.id} patient={self.patient_id} doctor={self.doctor_id}>'
+
+
+class AuditProof(db.Model):
+    # No FK: retain the proof if a privileged client removes a log.
+    id = db.Column(db.Integer, primary_key=True)
+    log_id = db.Column(db.Integer, nullable=False, unique=True)
+    recorded_at = db.Column(db.DateTime, nullable=False, index=True)
+    digest = db.Column(db.String(64), nullable=False)
+
+
+class StockDailyReport(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    day = db.Column(db.Date, nullable=False, unique=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=utcnow)
+    payload = db.Column(db.Text().with_variant(LONGTEXT(), "mysql"), nullable=False)
+    digest = db.Column(db.String(64), nullable=False)
 
 
 class OperationLog(db.Model):

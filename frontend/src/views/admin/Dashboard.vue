@@ -34,6 +34,13 @@
           <el-icon><DataLine /></el-icon>
           <span>药品出库报表</span>
         </el-menu-item>
+        <el-menu-item index="/admin/stock-audit">
+          <el-icon><DataLine /></el-icon>
+          <span>库存审计</span>
+          <el-tag v-if="failed || today?.alerts.length" type="danger" size="small" style="margin-left: 8px">
+            {{ failed ? '核验失败' : today.alerts.length }}
+          </el-tag>
+        </el-menu-item>
         <el-menu-item index="/admin/operation-log">
           <el-icon><Document /></el-icon>
           <span>运营日志</span>
@@ -61,7 +68,8 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, provide, onMounted, onUnmounted } from 'vue'
+import request from '@/api/request'
 import { useUserStore } from '@/store/user'
 import { useRouter, useRoute } from 'vue-router'
 import { FirstAidKit, DataLine, Setting, User, Avatar, Document, Coin } from '@element-plus/icons-vue'
@@ -69,6 +77,29 @@ import { FirstAidKit, DataLine, Setting, User, Avatar, Document, Coin } from '@e
 const userStore = useUserStore()
 const router = useRouter()
 const route = useRoute()
+
+const today = ref(null)
+const failed = ref(false)
+const checking = ref(false)
+let timer
+const refreshAudit = async () => {
+  if (checking.value) return
+  checking.value = true
+  try {
+    today.value = (await request.get('/admin/stock-audit')).data
+    failed.value = false
+  } catch {
+    failed.value = true
+  } finally {
+    checking.value = false
+  }
+}
+provide('stockAudit', { today, failed, checking, refreshAudit })
+onMounted(() => {
+  refreshAudit()
+  timer = setInterval(refreshAudit, 60000)
+})
+onUnmounted(() => clearInterval(timer))
 
 const activeMenu = computed(() => route.path)
 

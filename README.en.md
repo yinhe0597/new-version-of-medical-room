@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Detect stock losses and repeated cancellations and verify signed audit events](docs/库存重构开发日志.md)
+
 - [Audit prescriptions and stock changes and stabilize log pagination](docs/库存重构开发日志.md)
 
 - [Complete partial daily snapshots and reconcile same-second dispensing](docs/库存重构开发日志.md)

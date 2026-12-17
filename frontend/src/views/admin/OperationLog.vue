@@ -59,6 +59,7 @@
             </div>
           </template>
         </el-table-column>
+        <el-table-column label="日志号" prop="id" width="90" />
         <el-table-column label="操作时间" prop="timestamp" width="180" />
         <el-table-column label="操作人" prop="user_name" width="120" />
         <el-table-column label="角色" width="100">

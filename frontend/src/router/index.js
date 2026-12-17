@@ -167,6 +167,11 @@ const routes = [
         component: () => import('@/views/finance/FinanceDashboard.vue')
       },
       {
+        path: 'stock-audit',
+        component: () => import('@/views/admin/StockAudit.vue'),
+        meta: { title: '库存审计' }
+      },
+      {
         path: 'operation-log',
         name: 'OperationLog',
         component: () => import('@/views/admin/OperationLog.vue'),
