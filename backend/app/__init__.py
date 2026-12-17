@@ -247,6 +247,12 @@ def _configure_database(app):
                 cursor = dbapi_connection.cursor()
                 try:
                     cursor.execute("SET time_zone = '+00:00'")
+                    # DATETIME(0) must not round late payments into the next day.
+                    if dialect == "mysql" and not engine.dialect.is_mariadb:
+                        cursor.execute(
+                            "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''), "
+                            "'TIME_TRUNCATE_FRACTIONAL')"
+                        )
                 finally:
                     cursor.close()
 

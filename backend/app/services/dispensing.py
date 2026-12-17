@@ -41,7 +41,7 @@ def reserved(exclude=None):
             (Visit.status == "completed") & (Visit.delivery_state == "waiting")))
     if exclude is not None:
         q = q.filter(Visit.id != exclude)
-    held = dict(q.group_by(PrescriptionItem.drug_id).all())
+    held = {key: int(count) for key, count in q.group_by(PrescriptionItem.drug_id)}
     for key, count in db.session.query(Drug.id, Drug.supplier_hold).filter(Drug.supplier_hold > 0):
         held[key] = held.get(key, 0) + count
     return held

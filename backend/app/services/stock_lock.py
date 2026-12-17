@@ -44,6 +44,10 @@ def serialized_stock_mutation(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
         try:
+            # JWT and role checks read User before entering this route. Release
+            # that read-only repeatable-read snapshot before waiting on GET_LOCK.
+            if db.engine.dialect.name == "mysql":
+                db.session.rollback()
             with stock_mutation_guard():
                 return fn(*args, **kwargs)
         except StockMutationBusy:
