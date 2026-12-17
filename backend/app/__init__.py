@@ -574,6 +574,16 @@ def create_app(config_class=None, *, initialize_database=True):
                 minutes=interval_minutes,
                 replace_existing=True,
             )
+            if not app.testing:
+                from datetime import datetime, timezone
+                from backend.app.services.stock_audit import generate_daily_reports
+                from backend.app.services.time_utils import BUSINESS_TIMEZONE
+
+                scheduler.add_job(
+                    id="daily_stock_reports", func=generate_daily_reports, args=[app],
+                    trigger="cron", minute=5, timezone=BUSINESS_TIMEZONE,
+                    next_run_time=datetime.now(timezone.utc), replace_existing=True, max_instances=1,
+                )
             scheduler._yws_started = True
             # 启动时立即执行一次清理
             try:

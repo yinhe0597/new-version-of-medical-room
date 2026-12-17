@@ -101,3 +101,54 @@ def inspect_logs(day):
         alerts.append(dict(code="unsigned", message=f"{unsigned} 条日志缺少签名，可能为历史记录，无法验证"))
     return dict(day=day.isoformat(), verified=verified, unsigned=unsigned, alerts=alerts,
                 fingerprint=fingerprint.hexdigest())
+
+
+def daily_content(day):
+    from backend.app.api.nurse import _compute_monthly_report
+
+    rows, error = _compute_monthly_report(day.isoformat(), day.isoformat(), include_evidence=True)
+    if error:
+        raise ValueError(error)
+    report = inspect_logs(day)
+    items = []
+    for row in rows:
+        expected = row["opening_stock"] + row["inbound"] + row["adjustment"] - row["outbound"]
+        difference = row["closing_stock"] - expected if row["snapshots_complete"] else None
+        item = {k: row[k] for k in ("drug_id", "drug_name", "batch_no", "unit", "opening_stock", "inbound",
+                                    "outbound", "adjustment", "closing_stock")}
+        items.append(dict(item, expected=expected, difference=difference))
+    items.sort(key=lambda r: r["drug_id"])
+    report.update(rows=items, differences=sum(bool(r["difference"]) for r in items),
+                  unverified=sum(r["difference"] is None for r in items))
+    return report
+
+
+def report_digest(row):
+    return sign("daily-v1", [row.day.isoformat(), row.created_at.isoformat(), row.payload])
+
+
+def generate_daily_reports(app):
+    """Start with yesterday on first installation, then catch up missed days."""
+    from backend.app.models import utcnow
+    from backend.app.services.time_utils import local_now
+    from sqlalchemy.exc import IntegrityError
+
+    with app.app_context():
+        yesterday = local_now().date() - timedelta(days=1)
+        latest = db.session.query(db.func.max(StockDailyReport.day)).scalar()
+        day = latest + timedelta(days=1) if latest else yesterday
+        while day <= yesterday:
+            content = daily_content(day)
+            row = StockDailyReport(day=day, created_at=utcnow().replace(microsecond=0),
+                                   payload=json.dumps(content, ensure_ascii=False, separators=(",", ":")))
+            row.digest = report_digest(row)
+            db.session.add(row)
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                if not StockDailyReport.query.filter_by(day=day).first():
+                    raise
+            app.logger.info("Daily stock report %s: differences=%d unverified=%d alerts=%d",
+                            day, content["differences"], content["unverified"], len(content["alerts"]))
+            day += timedelta(days=1)

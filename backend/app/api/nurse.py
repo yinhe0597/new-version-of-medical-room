@@ -1069,7 +1069,7 @@ def get_inventory_records():
     }), 200
 
 
-def _compute_monthly_report(start_date_str, end_date_str):
+def _compute_monthly_report(start_date_str, end_date_str, *, include_evidence=False):
     """Calculate inventory movement using local-day, half-open boundaries."""
     try:
         start_dt = datetime.strptime(start_date_str, '%Y-%m-%d')
@@ -1339,6 +1339,9 @@ def _compute_monthly_report(start_date_str, end_date_str):
             "current_stock_amount": round(purchase_price * closing_stock, 2),
             "storage_location": drug.storage_location,
         })
+        if include_evidence:
+            result[-1].update(batch_no=drug.batch_no,
+                              snapshots_complete=drug.id in start_snapshots and drug.id in end_snapshots)
 
     sorted_groups = sorted(
         stock_groups,
@@ -1410,6 +1413,9 @@ def _compute_monthly_report(start_date_str, end_date_str):
             "current_stock_amount": round(unit_purchase_price * closing_stock, 2),
             "storage_location": pack_drug.storage_location,
         })
+        if include_evidence:
+            result[-1].update(batch_no=pack_drug.batch_no,
+                              snapshots_complete=primary_drug.id in start_snapshots and primary_drug.id in end_snapshots)
 
     return result, None
 

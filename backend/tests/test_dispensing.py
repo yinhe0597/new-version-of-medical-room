@@ -385,6 +385,54 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual((line.quantity, supply.stock), (1, 3))
 
+    def test_daily_inventory_report(self):
+        from datetime import datetime, time
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from backend.app.models import DailyStockSnapshot, StockDailyReport
+        from backend.app.services.time_utils import local_naive_to_utc
+        from backend.app.services.stock_audit import generate_daily_reports
+        supply = self.supply()
+        day = local_now().date() - timedelta(days=1)
+        boundary = local_naive_to_utc(datetime.combine(day, time.min))
+        for row in InventoryRecord.query.all():
+            row.timestamp = boundary + timedelta(hours=1)
+        for offset, amount in ((0, 0), (1, 19)):
+            db.session.add(DailyStockSnapshot(drug_id=self.r.id, date=day + timedelta(days=offset),
+                           created_at=boundary + timedelta(days=offset), base_units=amount, stock=amount))
+        db.session.commit()
+        generate_daily_reports(self.app)
+        generate_daily_reports(self.app)
+        self.assertEqual(StockDailyReport.query.count(), 1)
+        path = "admin/stock-audit/daily"
+        result = self.period_data(path, day=str(day))
+        self.assertEqual((result["differences"], result["unverified"]), (1, 1))
+        rows = {r["drug_id"]: r for r in result["rows"]}
+        self.assertEqual(rows[self.p.id]["difference"], -1)
+        self.assertIsNone(rows[supply.id]["difference"])
+        self.assertFalse(result["changed"])
+        url = "/api/" + path
+        params = dict(day=str(day))
+        self.assertEqual(self.client.get(url, headers=self.headers["nurse"], query_string=params).status_code, 403)
+        response = self.client.get(url + "/export", headers=self.headers["admin"], query_string=params)
+        book = load_workbook(BytesIO(response.data))
+        self.assertEqual(book.active.max_row, 3)
+        DailyStockSnapshot.query.filter_by(date=day).one().base_units = 1
+        db.session.commit()
+        self.assertTrue(self.period_data(path, **params)["changed"])
+        db.session.execute(db.text("UPDATE stock_daily_report SET payload='{}'"))
+        db.session.commit()
+        for suffix in ("", "/export"):
+            self.assertEqual(self.client.get(url + suffix, headers=self.headers["admin"],
+                                             query_string=params).status_code, 409)
+
+    def test_daily_invalid_and_missing(self):
+        path = "/api/admin/stock-audit/daily"
+        for value in ("abc", "9999-12-31", str(local_now().date())):
+            self.assertEqual(self.client.get(path, headers=self.headers["admin"],
+                                             query_string=dict(day=value)).status_code, 400)
+        self.assertFalse(self.period_data("admin/stock-audit/daily")["available"])
+
     def test_protected_audit_rows(self):
         from backend.app.models import OperationLog
         row = OperationLog.query.first()
