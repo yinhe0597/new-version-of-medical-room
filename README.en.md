@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Report deferred cancellations and dispensing costs in their actual periods](docs/库存重构开发日志.md)
+
 - [Validate signed refund cents and align payment status defaults](docs/库存重构开发日志.md)
 
 - [Refresh MySQL stock snapshots and truncate fractional timestamps](docs/库存重构开发日志.md)

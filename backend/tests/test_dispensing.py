@@ -597,6 +597,69 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(InventoryRecord.query.filter_by(visit_id=vid).count(), 1)
         self.assertEqual(Payment.query.one().status, "completed")
 
+
+    def period_data(self, path, **params):
+        response = self.client.get("/api/" + path, headers=self.headers["admin"], query_string=params)
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.json["data"]
+
+    def previous_month_payment(self):
+        from backend.app.services.time_utils import local_naive_to_utc
+        vid = self.order((self.r, 3, False))
+        self.step(vid, "verify")
+        self.step(vid, "execute", defer_delivery=True)
+        previous = local_now().replace(day=1) - timedelta(days=1)
+        payment = Payment.query.one()
+        payment.payment_date = local_naive_to_utc(previous)
+        db.session.commit()
+        return vid, payment.amount, str(previous.date())
+
+    def day_report(self, day):
+        return self.period_data("admin/statistics/revenue", start_date=day, end_date=day)
+
+    def check_today_event(self, label, revenue, cost):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        day = str(local_now().date())
+        categories = self.period_data("finance/revenue/by-type", start_time=day, end_time=day)
+        self.assertEqual(categories["drug_revenue"], revenue)
+        for field in ("doctor_id", "nurse_id"):
+            self.assertEqual(self.period_data("admin/statistics/revenue", **{field: 99999})["total"], 0)
+        result = self.client.get("/api/admin/statistics/revenue/export", headers=self.headers["admin"])
+        sheet = load_workbook(BytesIO(result.data)).worksheets[0]
+        row, = list(sheet.values)[1:]
+        self.assertEqual((row[6], row[11], row[12]), (label, revenue, cost))
+
+    def test_cross_month_cancellation(self):
+        vid, amount, day = self.previous_month_payment()
+        self.step(vid, "revoke", reason="未领药退款")
+        self.assertEqual(self.day_report(day)["total_revenue"], amount)
+        today = self.day_report(str(local_now().date()))
+        self.assertEqual(today["total_revenue"], -amount)
+        self.assertEqual(today["total_cost"], 0)
+        self.assertEqual(today["details"][0]["event_type"], "cancellation")
+        self.check_today_event("待发药撤销", -amount, 0)
+        dashboard = self.period_data("finance/dashboard/summary")
+        self.assertEqual(dashboard["prev_month_revenue"], amount)
+        self.assertEqual(dashboard["month_revenue"], -amount)
+        self.assertEqual(self.period_data("finance/profit-trend")[-1]["revenue"], -amount)
+        self.assertEqual(self.g.total_units, 20)
+
+    def test_cross_month_delivery(self):
+        vid, amount, day = self.previous_month_payment()
+        self.assertEqual(self.day_report(day)["total_revenue"], amount)
+        self.assertEqual(self.day_report(day)["total_cost"], 0)
+        self.step(vid, "deliver")
+        self.assertEqual(self.day_report(day)["total_cost"], 0)
+        today = self.day_report(str(local_now().date()))
+        self.assertEqual(today["total_revenue"], 0)
+        self.assertEqual(today["total_profit"], -1.5)
+        self.assertEqual(today["details"][0]["event_type"], "delivery")
+        self.check_today_event("发药成本", 0, 1.5)
+        self.assertEqual(self.period_data("finance/dashboard/summary")["month_cost"], 1.5)
+        self.assertEqual(self.period_data("finance/profit-trend")[-1]["cost"], 1.5)
+        self.assertEqual(self.g.total_units, 17)
+
     def test_actual_refund_in_cents(self):
         from backend.app.models import PatientReturn, utcnow
         finance = User(username="finance", role="finance")
@@ -636,7 +699,8 @@ class DispensingTests(unittest.TestCase):
             self.post(path, body, 409)
         self.assertAlmostEqual(revenue()["total_revenue"], 0)
         self.assertEqual(self.g.total_units, 17)
-        Payment.query.one().payment_date = utcnow() - timedelta(days=40)
+        payment = Payment.query.one()
+        payment.visit.delivered_at = payment.payment_date = utcnow() - timedelta(days=40)
         db.session.commit()
         self.assertAlmostEqual(revenue()["drug_revenue"], -1.01)
         self.assertEqual(PatientReturn.query.filter_by(state="refunded").count(), 2)

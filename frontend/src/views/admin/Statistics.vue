@@ -114,7 +114,7 @@
         <el-table-column prop="date" label="时间" width="170" />
         <el-table-column prop="visit_id" label="就诊ID" width="90" />
         <el-table-column label="收支" width="115">
-          <template #default="{ row }">{{ row.refund_id ? '退药 #' + row.refund_id : '收款' }}</template>
+          <template #default="{ row }">{{ row.refund_id ? '退药 #' + row.refund_id : ({ cancellation: '待发药撤销', delivery: '发药成本' }[row.event_type] || '收款') }}</template>
         </el-table-column>
         <el-table-column label="患者" width="120">
           <template #default="scope">{{ maskName(scope.row.patient_name) }}</template>

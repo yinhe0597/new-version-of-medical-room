@@ -146,8 +146,57 @@ def refund_breakdown(record):
                 consumable=-sum(p["cents"] for p in parts if p["category"] == "consumable") / 100)
 
 
-def revenue_events(payments, start, end, doctor_id, nurse_id):
-    events = [(p.payment_date, p, None) for p in payments]
-    events.extend((r.refunded_at, r.visit.payment, r)
+def revenue_events(start, end, doctor_id=None, nurse_id=None, *, details=False):
+    """收款、待发药撤销、延迟交付成本和退药退款各按实际发生时间入账。"""
+    from backend.app import db
+    from backend.app.models import Payment, Visit
+    from backend.app.services.revenue_query import fetch_revenue_weights
+
+    cancelled = db.and_(Payment.status == "revoked", Visit.delivery_state == "cancelled",
+                        Visit.revoked_at.isnot(None))
+    active = db.or_(Payment.status.is_(None), Payment.status != "revoked")
+
+    def in_period(column):
+        return db.and_(column >= start, column < end)
+
+    query = Payment.query.join(Visit).filter(db.or_(
+        db.and_(active, db.or_(in_period(Payment.payment_date), in_period(Visit.delivered_at))),
+        db.and_(cancelled, db.or_(in_period(Payment.payment_date), in_period(Visit.revoked_at))),
+    ))
+    if doctor_id:
+        query = query.filter(Visit.doctor_id == doctor_id)
+    if nurse_id:
+        query = query.filter(Payment.nurse_id == nurse_id)
+    if details:
+        query = query.options(
+            db.joinedload(Payment.visit).joinedload(Visit.patient),
+            db.joinedload(Payment.visit).joinedload(Visit.doctor),
+            db.joinedload(Payment.nurse),
+        )
+    payments = query.options(db.joinedload(Payment.visit)).order_by(Payment.id.desc()).all()
+    weights_by_visit = fetch_revenue_weights([p.visit_id for p in payments])
+    events = []
+    for p in payments:
+        visit = p.visit
+        weights = weights_by_visit.get(p.visit_id, {})
+        # 历史订单无交付时间，沿用收款时计成本的规则。
+        cost_at = visit.delivered_at or p.payment_date
+        if visit.delivery_state in ("waiting", "cancelled"):
+            cost_at = None
+        receipt = allocate_revenue(
+            p.amount, visit.consultation_fee, weights,
+            weights.get("cost", 0) if cost_at == p.payment_date else 0,
+            explicit_consult=p.actual_consultation_fee, explicit_items=p.actual_drug_amount,
+        )
+        if start <= p.payment_date < end:
+            events.append((p.payment_date, p, "payment", None, receipt))
+        if p.status == "revoked" and start <= visit.revoked_at < end:
+            reversal = {key: -value for key, value in receipt.items()}
+            events.append((visit.revoked_at, p, "cancellation", None, reversal))
+        if cost_at and cost_at != p.payment_date and start <= cost_at < end:
+            issue = allocate_revenue(0, 0, {}, weights.get("cost", 0))
+            if issue["cost"]:
+                events.append((cost_at, p, "delivery", None, issue))
+    events.extend((r.refunded_at, r.visit.payment, "refund", r, refund_breakdown(r))
                   for r in refunds_in_period(start, end, doctor_id, nurse_id))
     return sorted(events, key=lambda event: event[0], reverse=True)
