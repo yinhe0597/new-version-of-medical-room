@@ -8,6 +8,16 @@ from sqlalchemy.dialects import mysql
 from scripts import validate_mysql_alembic as validator
 
 
+class RefundAmountTypeTest(unittest.TestCase):
+    def test_signed_bigint(self):
+        from sqlalchemy import BigInteger, Integer
+
+        self.assertTrue(validator.type_matches(mysql.BIGINT(), BigInteger()))
+        self.assertFalse(validator.type_matches(mysql.BIGINT(unsigned=True), BigInteger()))
+        self.assertFalse(validator.type_matches(mysql.INTEGER(), BigInteger()))
+        self.assertFalse(validator.type_matches(mysql.BIGINT(), Integer()))
+
+
 class RecordingAdmin:
     def __init__(self):
         self.mutations = []

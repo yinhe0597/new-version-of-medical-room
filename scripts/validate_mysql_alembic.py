@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 from flask_migrate import upgrade
-from sqlalchemy import Boolean, Date, DateTime, Double, Float, Integer, String, Text
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Double, Float, Integer, String, Text
 from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
@@ -744,6 +744,8 @@ def type_matches(actual, expected, *, allow_wider_string=False):
         if allow_wider_string:
             return actual_length >= expected.length
         return actual_length == expected.length
+    if isinstance(expected, BigInteger):
+        return actual_name == "bigint" and not getattr(actual, "unsigned", False)
     if isinstance(expected, Integer):
         return actual_name in {"integer", "int"} and not getattr(actual, "unsigned", False)
     if isinstance(expected, Double):
