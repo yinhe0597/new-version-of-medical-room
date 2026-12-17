@@ -230,34 +230,50 @@ def get_local_ip():
 
 def take_daily_snapshot(flask_app, snapshot_date=None):
     """Save the opening stock at local midnight for the current date."""
+    from collections import Counter
+    from datetime import datetime, time
     from backend.app import db
-    from backend.app.models import utcnow as dt_utcnow
-    from backend.app.services.time_utils import local_now
+    from backend.app.models import (
+        DailyStockSnapshot, Drug, DrugStockGroup, InventoryRecord, INVENTORY_OPERATION_DISPENSE,
+    )
+    from backend.app.services.time_utils import local_naive_to_utc, local_now
 
     with flask_app.app_context():
-        from backend.app.models import DailyStockSnapshot, Drug, DrugStockGroup
         today = snapshot_date or local_now().date()
-        captured_at = dt_utcnow()
-
-        existing = db.session.query(DailyStockSnapshot).filter_by(date=today).first()
-        if existing:
-            logging.info(f'Daily snapshot for {today} already exists, skipping.')
+        boundary = local_naive_to_utc(datetime.combine(today, time.min))
+        existing = db.select(DailyStockSnapshot.drug_id).where(
+            DailyStockSnapshot.date == today, DailyStockSnapshot.drug_id.isnot(None)
+        )
+        drugs = Drug.query.filter(Drug.status == 1, ~Drug.id.in_(existing)).all()
+        if not drugs:
             return
 
-        drugs = Drug.query.filter(Drug.status == 1).all()
-        count = 0
-        totals = {g.retail_drug_id or g.pack_drug_id: g.total_units for g in DrugStockGroup.query.all()}
+        # 调度器持有库存写锁。只回滚当前可见的流水，避免同秒稍后提交的流水被重复回算。
+        groups = DrugStockGroup.query.all()
+        totals = {g.retail_drug_id or g.pack_drug_id: g.total_units for g in groups}
+        packs = {g.retail_drug_id: g.pack_drug_id for g in groups if g.retail_drug_id}
+        factors = {g.retail_drug_id or g.pack_drug_id:
+                   g.retail_amount if g.retail_drug_id else g.pack_amount for g in groups}
+        changes, units = Counter(), Counter()
+        for record in InventoryRecord.query.filter(InventoryRecord.timestamp >= boundary):
+            key = record.drug_id
+            delta = (record.new_stock or 0) - (record.old_stock or 0)
+            changes[key] += delta
+            if key in totals:
+                units[key] += (record.base_delta if record.base_delta is not None
+                               else delta * factors[key])
+            # 发药只写主规格流水，盘库、借还、退供另有整装流水。
+            if key in packs and record.operation_type == INVENTORY_OPERATION_DISPENSE:
+                changes[packs[key]] += record.sealed_delta or 0
         for drug in drugs:
-            snapshot = DailyStockSnapshot(
-                base_units=totals.get(drug.id),
+            db.session.add(DailyStockSnapshot(
+                base_units=totals[drug.id] - units[drug.id] if drug.id in totals else None,
                 drug_id=drug.id,
                 date=today,
-                stock=drug.stock,
-                created_at=captured_at,
-            )
-            db.session.add(snapshot)
-            count += 1
-
+                stock=(drug.stock or 0) - changes[drug.id],
+                created_at=boundary,
+            ))
+        count = len(drugs)
         try:
             db.session.commit()
         except Exception:

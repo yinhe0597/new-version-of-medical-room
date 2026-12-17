@@ -385,6 +385,54 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual((line.quantity, supply.stock), (1, 3))
 
+    def test_snapshot_partial_retry(self):
+        from run_prod import take_daily_snapshot
+        from backend.app.models import DailyStockSnapshot
+        day = local_now().date()
+        db.session.add(DailyStockSnapshot(drug_id=self.p.id, date=day, stock=7))
+        db.session.commit()
+        take_daily_snapshot(self.app, day)
+        take_daily_snapshot(self.app, day)
+        rows = DailyStockSnapshot.query.filter_by(date=day).all()
+        self.assertEqual({s.drug_id: s.stock for s in rows}, {self.p.id: 7, self.r.id: 0})
+
+    def test_snapshot_after_split_and_count(self):
+        from run_prod import take_daily_snapshot
+        from backend.app.models import DailyStockSnapshot
+        day = local_now().date()
+        for row in InventoryRecord.query.all():
+            row.timestamp -= timedelta(days=2)
+        db.session.commit()
+        self.pay((self.r, 3, False))
+        self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=0,
+                  actual_loose_units=16, version=self.p.version, expected_units=17, expected_packs=1, remark="实盘"))
+        take_daily_snapshot(self.app, day)
+        by_id = {s.drug_id: s for s in DailyStockSnapshot.query.filter_by(date=day)}
+        self.assertEqual((by_id[self.p.id].stock, by_id[self.r.id].base_units, by_id[self.r.id].stock),
+                         (2, 20, 20))
+
+    def test_snapshot_same_second_dispense(self):
+        from unittest.mock import patch
+        from run_prod import take_daily_snapshot
+        from backend.app.services.time_utils import local_naive_to_utc
+        from backend.app.api.nurse import _compute_monthly_report
+        day = local_now().date()
+        stamp = local_naive_to_utc(local_now().replace(hour=0, minute=0, second=5, microsecond=0))
+        for row in InventoryRecord.query.all():
+            row.timestamp = stamp - timedelta(seconds=1)
+        db.session.commit()
+        with patch("backend.app.models.utcnow", return_value=stamp):
+            take_daily_snapshot(self.app, day)
+        self.pay((self.r, 3, False))
+        record = InventoryRecord.query.filter(InventoryRecord.visit_id.isnot(None)).one()
+        record.timestamp = stamp
+        db.session.commit()
+        rows, error = _compute_monthly_report(str(day), str(day))
+        self.assertIsNone(error)
+        row, = rows
+        self.assertEqual([row[k] for k in ("opening_stock", "inbound", "outbound", "closing_stock")],
+                         [0, 20, 3, 17])
+
     def test_physical_remainder(self):
         data = self.post("nurse/inbound", dict(self.payload, batch_no="Odd", min_sale_unit="2片", min_sale_price=3), 201)
         g = DrugStockGroup.query.filter_by(group_code=data["group_code"]).one()
