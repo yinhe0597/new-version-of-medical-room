@@ -30,7 +30,16 @@
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
     <el-empty v-else-if="daily && !daily.available" description="该日暂无归档，请检查日期或调度状态" />
     <template v-else-if="daily">
-      <el-alert v-if="daily.changed" type="error" title="当前数据与归档不一致，请复核。下表保留归档时的结果。" :closable="false" />
+      <el-alert v-if="daily.changed" type="error" title="当前数据与归档不一致，请复核。原日报保持不变。" :closable="false" />
+      <template v-if="daily.changed && daily.review">
+        <el-alert v-if="daily.review.logs_changed" title="运营日志内容或核验结果已变化" type="warning" :closable="false" />
+        <p v-for="alert in daily.review.integrity_alerts" :key="alert.message">当前核验 · {{ alert.message }}</p>
+        <el-table v-if="daily.review.stock_changes.length" :data="daily.review.stock_changes" max-height="300" border>
+          <el-table-column prop="drug_name" label="变动项目" min-width="140" />
+          <el-table-column prop="batch_no" label="批号" min-width="110" />
+          <el-table-column prop="message" label="归档值 → 当前值" min-width="310" />
+        </el-table>
+      </template>
       <p>归档于 {{ daily.created_at }}　签名通过　共 {{ daily.rows.length }} 项　差异 {{ daily.differences }} 项　缺快照 {{ daily.unverified }} 项</p>
       <el-collapse v-if="daily.alerts.length">
         <el-collapse-item :title="'当日操作预警（' + daily.alerts.length + '）'">

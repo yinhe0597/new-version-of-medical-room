@@ -12,6 +12,37 @@ from backend.app.services.time_utils import format_local_datetime, local_now
 from backend.app.utils.decorators import role_required
 
 
+def compare_archive(archive, current):
+    fields = {"drug_name": "名称", "batch_no": "批号", "unit": "单位", "opening_stock": "期初",
+              "inbound": "入库", "outbound": "出库", "adjustment": "调整", "expected": "应存",
+              "closing_stock": "期末", "difference": "差异"}
+
+    def display(key, value):
+        if value is None:
+            return "缺快照" if key == "difference" else "未填"
+        return str(value)
+
+    old = {r["drug_id"]: r for r in archive["rows"]}
+    new = {r["drug_id"]: r for r in current["rows"]}
+    changes = []
+    for key in sorted(old.keys() | new.keys()):
+        before, after = old.get(key), new.get(key)
+        if before == after:
+            continue
+        item = before or after
+        if before and after:
+            parts = [f"{label} {display(k, before[k])} → {display(k, after[k])}"
+                     for k, label in fields.items() if before[k] != after[k]]
+            message = "，".join(parts)
+        else:
+            message = "当前报表新增此项" if after else "当前报表未列出此项"
+        changes.append(dict(drug_id=key, batch_no=item["batch_no"], drug_name=item["drug_name"], message=message))
+
+    logs_changed = any(archive[k] != current[k] for k in ("fingerprint", "verified", "unsigned", "alerts"))
+    integrity = [a for a in current["alerts"] if a["code"] in ("modified", "deleted", "unsigned")]
+    return dict(logs_changed=logs_changed, integrity_alerts=integrity, stock_changes=changes)
+
+
 @bp.get("/admin/stock-audit")
 @role_required(["admin"])
 def stock_audit():
@@ -38,7 +69,10 @@ def daily_stock_audit():
     if not hmac.compare_digest(report_digest(row).encode(), row.digest.encode()):
         return jsonify(msg="日报签名核验失败，请检查数据和密钥"), 409
     content = json.loads(row.payload)
-    changed = content != daily_content(day)
+    current = daily_content(day)
+    changed = content != current
+    review = compare_archive(content, current)
+    content["review"] = review
     content.update(available=True, changed=changed, created_at=format_local_datetime(row.created_at))
     if not export:
         return jsonify(data=content)
@@ -66,6 +100,18 @@ def daily_stock_audit():
     for alert in content["alerts"]:
         notes.append([alert["code"], alert["message"]])
         notes.cell(notes.max_row, 2).data_type = "s"
+    if changed:
+        changes = book.create_sheet("归档后变化")
+        changes.append(["类别", "关联对象", "归档值 → 当前值"])
+        for item in review["stock_changes"]:
+            changes.append(["库存", f"#{item['drug_id']} {item['drug_name']} 批号 {item['batch_no'] or '未填'}",
+                            item["message"]])
+        if review["logs_changed"]:
+            changes.append(["运营日志", str(day), "日志内容或核验结果有变化"])
+            for alert in review["integrity_alerts"]:
+                changes.append(["当前核验", alert["code"], alert["message"]])
+        changes.column_dimensions["B"].width = 36
+        changes.column_dimensions["C"].width = 78
     output = BytesIO()
     book.save(output)
     output.seek(0)

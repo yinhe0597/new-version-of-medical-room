@@ -85,6 +85,8 @@ Use an HTTPS reverse proxy, protected database migration entry points, backup/re
 
 ## 🆕 Recent changes
 
+- [Review stock and audit log changes after daily reports are archived](docs/库存审计与每日差异报告.md)
+
 - [Archive daily stock discrepancies and verify signed reports before export](docs/库存重构开发日志.md)
 
 - [Detect stock losses and repeated cancellations and verify signed audit events](docs/库存重构开发日志.md)

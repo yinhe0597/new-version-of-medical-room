@@ -419,12 +419,42 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(book.active.max_row, 3)
         DailyStockSnapshot.query.filter_by(date=day).one().base_units = 1
         db.session.commit()
-        self.assertTrue(self.period_data(path, **params)["changed"])
+        review = self.period_data(path, **params)
+        self.assertTrue(review["changed"])
+        self.assertFalse(review["review"]["logs_changed"])
+        change, = review["review"]["stock_changes"]
+        self.assertEqual((change["drug_id"], change["batch_no"]), (self.p.id, "Lot"))
+        self.assertIn("期初 0 → 1", change["message"])
+        self.assertIn("差异 -1 → -2", change["message"])
+        response = self.client.get(url + "/export", headers=self.headers["admin"], query_string=params)
+        book = load_workbook(BytesIO(response.data))
+        self.assertEqual(book["归档后变化"]["C2"].value, change["message"])
         db.session.execute(db.text("UPDATE stock_daily_report SET payload='{}'"))
         db.session.commit()
         for suffix in ("", "/export"):
             self.assertEqual(self.client.get(url + suffix, headers=self.headers["admin"],
                                              query_string=params).status_code, 409)
+
+    def test_daily_log_changes(self):
+        from backend.app.models import OperationLog
+        from backend.app.services.stock_audit import generate_daily_reports
+        from backend.app.models import utcnow
+        log = OperationLog(user_id=1, action_type="audit_test", summary="原始记录",
+                           timestamp=utcnow() - timedelta(days=1))
+        db.session.add(log)
+        db.session.commit()
+        generate_daily_reports(self.app)
+        path = "admin/stock-audit/daily"
+        self.assertFalse(self.period_data(path)["changed"])
+        db.session.execute(db.text("UPDATE operation_log SET summary='changed' WHERE id=:id"), {"id": log.id})
+        db.session.commit()
+        result = self.period_data(path)
+        self.assertEqual(result["alerts"], [])
+        self.assertTrue(result["review"]["logs_changed"])
+        self.assertEqual(result["review"]["stock_changes"], [])
+        alert, = result["review"]["integrity_alerts"]
+        self.assertEqual(alert["code"], "modified")
+        self.assertIn(f"#{log.id}", alert["message"])
 
     def test_daily_invalid_and_missing(self):
         path = "/api/admin/stock-audit/daily"
