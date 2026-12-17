@@ -834,6 +834,13 @@ def create_visit():
         )
         db.session.add(p_item)
 
+    if drug_items:
+        db.session.add(OperationLog(
+            user_id=int(get_jwt_identity()), action_type="doctor_prescribe", target_type="visit", target_id=visit.id,
+            summary=f"提交处方 #{visit.id}，共 {len(drug_items)} 项",
+            details=json.dumps([dict(drug_id=item["drug"].id, quantity=item["quantity"]) for item in drug_items]),
+        ))
+
     # 如代码提交源于挂单草稿，同步删除对应 ParkedVisit
     parked_id = data.get('parked_id')
     if parked_id:

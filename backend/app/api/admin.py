@@ -2718,10 +2718,16 @@ def get_operation_logs():
     start_date = request.args.get('start_date', '')
     end_date = request.args.get('end_date', '')
     
-    query = OperationLog.query.order_by(OperationLog.timestamp.desc())
+    query = OperationLog.query.order_by(OperationLog.timestamp.desc(), OperationLog.id.desc())
     
     if action_type:
         query = query.filter(OperationLog.action_type == action_type)
+    if "target_type" in request.args or "target_id" in request.args:
+        target_type = request.args.get("target_type", "").strip()
+        target_id = request.args.get("target_id", type=int)
+        if not target_type or target_id is None or not 1 <= target_id <= 2147483647:
+            return jsonify({"msg": "请核对关联对象类型及编号"}), 400
+        query = query.filter(OperationLog.target_type == target_type, OperationLog.target_id == target_id)
     
     if start_date:
         try:

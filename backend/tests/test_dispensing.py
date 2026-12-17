@@ -385,6 +385,46 @@ class DispensingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual((line.quantity, supply.stock), (1, 3))
 
+    def test_audit_same_second_pages(self):
+        from backend.app.models import OperationLog, utcnow
+        stamp = utcnow().replace(microsecond=0)
+        for i in range(7):
+            db.session.add(OperationLog(user_id=1, action_type="audit_test", target_id=i, timestamp=stamp))
+            db.session.add(InventoryRecord(drug_id=self.p.id, old_stock=i, new_stock=i + 1, timestamp=stamp))
+        db.session.commit()
+        for path, model in (("admin/operation-logs", OperationLog), ("nurse/inventory/records", InventoryRecord)):
+            with self.subTest(path=path):
+                ids = [row.id for row in model.query.order_by(model.timestamp.desc(), model.id.desc())]
+                pages = [r["id"] for page in range(1, 6)
+                         for r in self.period_data(path, page=page, size=2)]
+                self.assertEqual(pages, ids)
+
+    def test_audit_group_and_prescription(self):
+        payload = dict(group_code=self.g.group_code, batch_no="Lot", expiry_date=self.payload["expiry_date"],
+                       packs=1, expected_packs=2, expected_units=20, version=1, request_id="audit-refill")
+        self.post("nurse/inventory/refill", payload)
+        self.post("nurse/inventory/refill", payload)
+        self.post("nurse/inventory/group", dict(group_code=self.g.group_code, actual_packs=2,
+                  actual_loose_units=9, version=self.p.version, expected_packs=3, expected_units=30, remark="损耗"))
+        vid = self.order((self.r, 2, False))
+        self.order((self.r, 100, False), status=400)
+        for action, before, after in (("stock_refill", 20, 30), ("stock_count", 30, 29)):
+            rows = self.period_data("admin/operation-logs", action_type=action)
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual((row["user_role"], row["target_id"]), ("nurse", self.p.id))
+            details = json.loads(row["details"])
+            self.assertEqual((details["before_units"], details["after_units"]), (before, after))
+        row, = self.period_data("admin/operation-logs", action_type="doctor_prescribe")
+        self.assertEqual((row["user_role"], row["target_id"]), ("doctor", vid))
+        self.step(vid, "verify")
+        records = self.period_data("admin/operation-logs", target_type="visit", target_id=vid)
+        self.assertEqual([r["action_type"] for r in records], ["nurse_verify", "doctor_prescribe"])
+        self.assertEqual(self.period_data("admin/operation-logs", target_type="visit", target_id=vid + 1), [])
+        for invalid in (dict(target_type="visit"), dict(target_id="abc", target_type="visit")):
+            response = self.client.get("/api/admin/operation-logs", headers=self.headers["admin"], query_string=invalid)
+            self.assertEqual(response.status_code, 400)
+
     def test_snapshot_partial_retry(self):
         from run_prod import take_daily_snapshot
         from backend.app.models import DailyStockSnapshot

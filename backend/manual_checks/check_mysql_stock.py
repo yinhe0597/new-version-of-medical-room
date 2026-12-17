@@ -1,5 +1,6 @@
 """Linux-only MySQL concurrency regression. Start a private, socket-only server."""
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 from datetime import timedelta
 from multiprocessing import get_context
 from pathlib import Path
@@ -151,15 +152,8 @@ def verify(sandbox, rounds):
     print(f"PASS: {rounds} doctor pairs, {rounds} rollback checks, {rounds} nurse pairs")
 
 
-def main():
-    import argparse
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--rounds", type=int, default=30)
-    parser.add_argument("--calendar", action="store_true")
-    args = parser.parse_args()
-    rounds = args.rounds
-    if rounds < 1:
-        parser.error("--rounds must be positive")
+@contextmanager
+def private_mysql(calendar=False):
     with TemporaryDirectory(prefix="stock-mysql-", dir="/tmp") as tmp:
         socket = tmp + "/mysql.sock"
         options = ["/usr/sbin/mysqld", "--no-defaults", "--datadir=" + tmp + "/data",
@@ -186,20 +180,32 @@ def main():
                     raise RuntimeError("Unexpected MySQL target")
                 print(version, isolation)
                 cursor.execute("CREATE DATABASE race CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-                if args.calendar:
+                if calendar:
                     cursor.execute("CREATE DATABASE calendar CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
-            sandbox = Sandbox(socket)
-            verify(sandbox, rounds)
-            if args.calendar:
-                from unittest.mock import patch
-                from backend.manual_checks.check_stock_model import check_calendar
-                with patch("scripts.validate_mysql_alembic.migration_config", sandbox.config):
-                    run_upgrade(sandbox, "calendar")
-                check_calendar(create_app(sandbox.config(sandbox.url("calendar"))))
+            yield Sandbox(socket)
         finally:
             if server.poll() is None:
                 server.terminate()
             server.wait(timeout=60)
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--rounds", type=int, default=30)
+    parser.add_argument("--calendar", action="store_true")
+    args = parser.parse_args()
+    rounds = args.rounds
+    if rounds < 1:
+        parser.error("--rounds must be positive")
+    with private_mysql(args.calendar) as sandbox:
+        verify(sandbox, rounds)
+        if args.calendar:
+            from unittest.mock import patch
+            from backend.manual_checks.check_stock_model import check_calendar
+            with patch("scripts.validate_mysql_alembic.migration_config", sandbox.config):
+                run_upgrade(sandbox, "calendar")
+            check_calendar(create_app(sandbox.config(sandbox.url("calendar"))))
 
 
 if __name__ == "__main__":

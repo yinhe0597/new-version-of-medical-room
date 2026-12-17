@@ -935,6 +935,16 @@ def _save_group_counts(group, after, operation, remark, key=None, digest=None):
     primary, _ = _stock_group_ledger_variant(group)
     delta = after.total_units - group.total_units
     sealed = after.sealed_packs - group.pack_drug.stock
+    if operation in (INVENTORY_OPERATION_INBOUND, INVENTORY_OPERATION_ADJUSTMENT):
+        action = "stock_refill" if operation == INVENTORY_OPERATION_INBOUND else "stock_count"
+        db.session.add(OperationLog(
+            user_id=int(get_jwt_identity()), action_type=action, target_type="drug", target_id=group.pack_drug_id,
+            summary=f"{group.base_name} 批次 {group.batch_no} 实存 {group.total_units} → {after.total_units}"[:200],
+            details=json.dumps(dict(group_code=group.group_code, batch_no=group.batch_no, request_id=key,
+                                    before_units=group.total_units, after_units=after.total_units,
+                                    before_packs=group.pack_drug.stock, after_packs=after.sealed_packs,
+                                    unit=group.unit_name, remark=_inventory_remark(remark)), ensure_ascii=False),
+        ))
     apply_stock(group, after)
     now = utcnow()
     for drug, old in before:
@@ -1032,7 +1042,7 @@ def update_group_inventory():
 def get_inventory_records():
     page, per_page = parse_pagination()
 
-    query = InventoryRecord.query.order_by(InventoryRecord.timestamp.desc())
+    query = InventoryRecord.query.order_by(InventoryRecord.timestamp.desc(), InventoryRecord.id.desc())
     pagination = query.paginate(page=page, per_page=per_page, error_out=False)
 
     data = []
